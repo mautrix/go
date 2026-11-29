@@ -2344,7 +2344,7 @@ func (cli *Client) UploadMedia(ctx context.Context, data ReqUploadMedia) (*RespM
 // See https://spec.matrix.org/v1.2/client-server-api/#get_matrixmediav3preview_url
 func (cli *Client) GetURLPreview(ctx context.Context, url string, persistAssets bool) (*RespPreviewURL, error) {
 	query := map[string]string{"url": url}
-	if persistAssets && cli.SpecVersions.Supports(FeatureUnstablePersistURLPreviews) {
+	if persistAssets {
 		query["uk.timedout.msc4586.persist_assets"] = "true"
 	}
 	reqURL := cli.BuildURLWithQuery(ClientURLPath{"v1", "media", "preview_url"}, query)
