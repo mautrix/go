@@ -217,7 +217,7 @@ func (portal *Portal) doBackwardsBackfill(ctx context.Context, source *UserLogin
 	if firstMessage == nil {
 		firstMessage, err = portal.Bridge.DB.Message.GetFirstPortalMessage(ctx, portal.PortalKey)
 		if err != nil {
-			return false, fmt.Errorf("failed to check for messages bridged while fetching backward backfill: %w", err)
+			log.Err(err).Msg("Failed to check for messages bridged while fetching backward backfill")
 		} else if firstMessage != nil {
 			log.Debug().
 				Str("new_oldest_message_id", string(firstMessage.ID)).
