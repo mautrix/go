@@ -94,7 +94,7 @@ func (br *Bridge) RunBackfillQueue() {
 	noTasksFoundCount := 0
 	for {
 		nextDelay := batchDelay
-		if noTasksFoundCount > 0 {
+		if noTasksFoundCount > 0 && len(br.manualBackfills) == 0 {
 			extraDelay := batchDelay * time.Duration(noTasksFoundCount)
 			nextDelay += min(BackfillQueueMaxEmptyBackoff, extraDelay)
 		}
@@ -122,7 +122,7 @@ func (br *Bridge) RunBackfillQueue() {
 				backfillTask.FromQueue = true
 				br.DoBackfillTask(ctx, backfillTask)
 				noTasksFoundCount = 0
-			} else if !wokenUp && len(br.manualBackfills) == 0 {
+			} else if !wokenUp {
 				noTasksFoundCount++
 			}
 		}
