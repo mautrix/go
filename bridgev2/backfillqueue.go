@@ -98,9 +98,11 @@ func (br *Bridge) RunBackfillQueue() {
 			extraDelay := batchDelay * time.Duration(noTasksFoundCount)
 			nextDelay += min(BackfillQueueMaxEmptyBackoff, extraDelay)
 		}
+		wokenUp := false
 		select {
 		case <-br.wakeupBackfillQueue:
 			noTasksFoundCount = 0
+			wokenUp = true
 		case <-stopChan:
 			log.Info().Msg("Stopping backfill queue")
 			br.flushManualBackfillQueue()
@@ -120,6 +122,8 @@ func (br *Bridge) RunBackfillQueue() {
 				backfillTask.FromQueue = true
 				br.DoBackfillTask(ctx, backfillTask)
 				noTasksFoundCount = 0
+			} else if !wokenUp {
+				noTasksFoundCount++
 			}
 		}
 	}
