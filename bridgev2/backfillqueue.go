@@ -122,7 +122,7 @@ func (br *Bridge) RunBackfillQueue() {
 				backfillTask.FromQueue = true
 				br.DoBackfillTask(ctx, backfillTask)
 				noTasksFoundCount = 0
-			} else if !wokenUp {
+			} else if !wokenUp && len(br.manualBackfills) == 0 {
 				noTasksFoundCount++
 			}
 		}
