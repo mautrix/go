@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+
+	"go.mau.fi/util/exmaps"
 )
 
 // TypeMap is a mapping from event type to the content struct type.
@@ -175,6 +177,7 @@ func (content *Content) MarshalJSONTo(enc *jsontext.Encoder) error {
 		}
 		return json.MarshalEncode(enc, content.Parsed)
 	} else if content.Parsed != nil {
+		// TODO this whole thing is incredibly hacky
 		// It needs to produce JSON, where:
 		// * content.Parsed is applied after content.Raw
 		// * Custom marshalers are respected inside content.Parsed
@@ -270,12 +273,9 @@ func mergeObject(enc *jsontext.Encoder, dec *jsontext.Decoder, raw map[string]an
 	if len(overridden) == len(raw) {
 		return enc.WriteToken(jsontext.EndObject)
 	}
-	skip := make(map[string]struct{}, len(overridden))
-	for _, key := range overridden {
-		skip[key] = struct{}{}
-	}
+	skip := exmaps.NewSetWithItems(overridden)
 	for key, value := range raw {
-		if _, ok := skip[key]; ok {
+		if skip.Has(key) {
 			continue
 		}
 		if err := enc.WriteToken(jsontext.String(key)); err != nil {
