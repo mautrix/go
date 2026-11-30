@@ -984,6 +984,8 @@ type ReqSync struct {
 	UseStateAfter   bool
 	BeeperStreaming bool
 	Client          *http.Client
+	// ResponseHandler replaces the default decoding of the response body into RespSync, overriding StreamResponse.
+	ResponseHandler ClientResponseHandler
 }
 
 func (req *ReqSync) BuildQuery() map[string]string {
@@ -1022,7 +1024,9 @@ func (cli *Client) FullSyncRequest(ctx context.Context, req ReqSync) (resp *Resp
 		// We don't want automatic retries for SyncRequest, the Sync() wrapper handles those.
 		MaxAttempts: 1,
 	}
-	if req.StreamResponse {
+	if req.ResponseHandler != nil {
+		fullReq.Handler = req.ResponseHandler
+	} else if req.StreamResponse {
 		fullReq.Handler = streamResponse
 	}
 	start := time.Now()
