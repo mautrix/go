@@ -112,8 +112,9 @@ type Client struct {
 
 	RequestRetryTrigger *exsync.Event
 
-	SyncPresence event.Presence
-	SyncTraceLog bool
+	SyncPresence    event.Presence
+	SyncTraceLog    bool
+	RequestTraceLog bool
 
 	StreamSyncMinAge time.Duration
 
@@ -395,6 +396,8 @@ func (cli *Client) LogRequestDone(req *http.Request, resp *http.Response, err er
 		evt = zerolog.Ctx(req.Context()).Warn().
 			AnErr("body_parse_err", handlerErr)
 	} else if cli.SyncTraceLog && strings.HasSuffix(req.URL.Path, "/_matrix/client/v3/sync") {
+		evt = zerolog.Ctx(req.Context()).Trace()
+	} else if cli.RequestTraceLog && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		evt = zerolog.Ctx(req.Context()).Trace()
 	} else {
 		evt = zerolog.Ctx(req.Context()).Debug()
