@@ -4699,6 +4699,7 @@ type UserLocalPortalInfo struct {
 	// To unmute, set any time before now, e.g. [bridgev2.Unmuted].
 	MutedUntil *time.Time
 	Tag        *event.RoomTag
+	Done       bool
 }
 
 func (portal *Portal) updateName(
@@ -5918,6 +5919,13 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 		portal.RoomType != database.RoomTypeSpace &&
 		!portal.Bridge.Background {
 		portal.doForwardBackfill(ctx, source, nil, backfillBundle)
+	}
+	if info.UserLocal != nil && info.UserLocal.Done {
+		if dp, ok := source.User.DoublePuppet(ctx).(MarkAsDoneMatrixAPI); ok {
+			if err = dp.MarkAsDone(ctx, portal.MXID); err != nil {
+				log.Err(err).Msg("Failed to mark room as done after creation")
+			}
+		}
 	}
 	return nil
 }

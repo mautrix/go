@@ -2610,6 +2610,12 @@ func (cli *Client) SetReadMarkers(ctx context.Context, roomID id.RoomID, content
 	return
 }
 
+func (cli *Client) BeeperBatchArchive(ctx context.Context, roomIDs ...id.RoomID) (err error) {
+	urlPath := cli.BuildClientURL("unstable", "com.beeper.inbox", "batch_archive")
+	_, err = cli.MakeRequest(ctx, http.MethodPost, urlPath, &ReqBeeperBatchArchive{RoomIDs: roomIDs}, nil)
+	return
+}
+
 func (cli *Client) SetBeeperInboxState(ctx context.Context, roomID id.RoomID, content *ReqSetBeeperInboxState) (err error) {
 	urlPath := cli.BuildClientURL("unstable", "com.beeper.inbox", "user", cli.UserID, "rooms", roomID, "inbox_state")
 	_, err = cli.MakeRequest(ctx, http.MethodPut, urlPath, content, nil)

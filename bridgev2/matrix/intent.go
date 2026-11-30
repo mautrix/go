@@ -57,6 +57,7 @@ func (br *Connector) newASIntent(userID id.UserID, getIntent func(id.UserID) *ap
 
 var _ bridgev2.MatrixAPI = (*ASIntent)(nil)
 var _ bridgev2.MarkAsDMMatrixAPI = (*ASIntent)(nil)
+var _ bridgev2.MarkAsDoneMatrixAPI = (*ASIntent)(nil)
 
 func (as *ASIntent) Matrix() *appservice.IntentAPI {
 	api := as.mx.Value()
@@ -681,6 +682,13 @@ func (as *ASIntent) CreateRoom(ctx context.Context, req *mautrix.ReqCreateRoom) 
 		return "", err
 	}
 	return resp.RoomID, nil
+}
+
+func (as *ASIntent) MarkAsDone(ctx context.Context, roomID id.RoomID) error {
+	if as.Connector.Config.Homeserver.Software != bridgeconfig.SoftwareHungry || !as.IsDoublePuppet() {
+		return nil
+	}
+	return as.Matrix().BeeperBatchArchive(ctx, roomID)
 }
 
 func (as *ASIntent) MarkAsDM(ctx context.Context, roomID id.RoomID, withUser id.UserID) error {
