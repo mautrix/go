@@ -7,12 +7,13 @@
 package event
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
+
+	"go.mau.fi/util/exmaps"
 )
 
 // TypeMap is a mapping from event type to the content struct type.
@@ -81,6 +82,7 @@ var TypeMap = map[Type]reflect.Type{
 	AccountDataMarkedUnread:       reflect.TypeFor[MarkedUnreadEventContent](),
 	AccountDataBeeperMute:         reflect.TypeFor[BeeperMuteEventContent](),
 	AccountDataPerMessageProfiles: reflect.TypeFor[PerMessageProfilesEventContent](),
+	AccountDataProfileAnnotations: reflect.TypeFor[ProfileAnnotationsEventContent](),
 
 	AccountDataImagePackRooms:         reflect.TypeFor[ImagePackRoomsEventContent](),
 	AccountDataUnstableImagePackRooms: reflect.TypeFor[ImagePackRoomsEventContent](),
@@ -145,7 +147,7 @@ var TypeMap = map[Type]reflect.Type{
 // rather than overriding the whole object with the one in Raw).
 // If one of them is nil, then only the other is used. If both (Parsed and Raw) are nil, VeryRaw is used instead.
 type Content struct {
-	VeryRaw json.RawMessage
+	VeryRaw jsontext.Value
 	Raw     map[string]any
 	Parsed  any
 }
@@ -156,48 +158,46 @@ type Relatable interface {
 	SetRelatesTo(rel *RelatesTo)
 }
 
-func (content *Content) UnmarshalJSON(data []byte) error {
-	content.VeryRaw = bytes.Clone(data)
-	err := json.Unmarshal(data, &content.Raw)
-	return err
+func (content *Content) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	data, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	content.VeryRaw = data.Clone()
+	return json.Unmarshal(content.VeryRaw, &content.Raw, dec.Options())
 }
 
-func (content *Content) MarshalJSON() ([]byte, error) {
+func (content *Content) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if content.Raw == nil {
 		if content.Parsed == nil {
 			if content.VeryRaw == nil {
-				return []byte("{}"), nil
+				return enc.WriteValue(jsontext.Value("{}"))
 			}
-			return content.VeryRaw, nil
+			return enc.WriteValue(content.VeryRaw)
 		}
-		return json.Marshal(content.Parsed)
+		return json.MarshalEncode(enc, content.Parsed)
 	} else if content.Parsed != nil {
 		// TODO this whole thing is incredibly hacky
 		// It needs to produce JSON, where:
 		// * content.Parsed is applied after content.Raw
-		// * MarshalJSON() is respected inside content.Parsed
+		// * Custom marshalers are respected inside content.Parsed
 		// * Custom field inside nested objects of content.Raw are preserved,
 		//   even if content.Parsed contains the higher-level objects.
 		// * content.Raw is not modified
-
-		unparsed, err := json.Marshal(content.Parsed)
+		parsed, err := json.Marshal(content.Parsed)
 		if err != nil {
-			return nil, err
+			return err
 		}
-
-		var rawParsed map[string]any
-		err = json.Unmarshal(unparsed, &rawParsed)
-		if err != nil {
-			return nil, err
+		switch kind := jsontext.Value(parsed).Kind(); kind {
+		case jsontext.KindNull:
+			return json.MarshalEncode(enc, content.Raw)
+		case jsontext.KindBeginObject:
+			return json.Unmarshal(parsed, &contentMerger{enc: enc, raw: content.Raw})
+		default:
+			return fmt.Errorf("parsed content must be an object, got %s", kind)
 		}
-
-		output := make(map[string]any)
-		maps.Copy(output, content.Raw)
-
-		mergeMaps(output, rawParsed)
-		return json.Marshal(output)
 	}
-	return json.Marshal(content.Raw)
+	return json.MarshalEncode(enc, content.Raw)
 }
 
 // Deprecated: use errors.Is directly
@@ -227,21 +227,64 @@ func (content *Content) ParseRaw(evtType Type) error {
 	return json.Unmarshal(content.VeryRaw, &content.Parsed)
 }
 
-func mergeMaps(into, from map[string]any) {
-	for key, newValue := range from {
-		existingValue, ok := into[key]
-		if !ok {
-			into[key] = newValue
-			continue
+type contentMerger struct {
+	enc *jsontext.Encoder
+	raw map[string]any
+}
+
+func (cm *contentMerger) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return mergeObject(cm.enc, dec, cm.raw)
+}
+
+func mergeObject(enc *jsontext.Encoder, dec *jsontext.Decoder, raw map[string]any) error {
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	} else if err = enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	var overridden []string
+	for dec.PeekKind() != jsontext.KindEndObject {
+		name, err := dec.ReadToken()
+		if err != nil {
+			return err
 		}
-		existingValueMap, okEx := existingValue.(map[string]any)
-		newValueMap, okNew := newValue.(map[string]any)
-		if okEx && okNew {
-			mergeMaps(existingValueMap, newValueMap)
+		key := name.String()
+		if err = enc.WriteToken(jsontext.String(key)); err != nil {
+			return err
+		}
+		rawValue, inRaw := raw[key]
+		if inRaw {
+			overridden = append(overridden, key)
+		}
+		if rawObject, ok := rawValue.(map[string]any); ok && dec.PeekKind() == jsontext.KindBeginObject {
+			err = mergeObject(enc, dec, rawObject)
+		} else if value, readErr := dec.ReadValue(); readErr != nil {
+			err = readErr
 		} else {
-			into[key] = newValue
+			err = enc.WriteValue(value)
+		}
+		if err != nil {
+			return err
 		}
 	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	if len(overridden) == len(raw) {
+		return enc.WriteToken(jsontext.EndObject)
+	}
+	skip := exmaps.NewSetWithItems(overridden)
+	for key, value := range raw {
+		if skip.Has(key) {
+			continue
+		}
+		if err := enc.WriteToken(jsontext.String(key)); err != nil {
+			return err
+		} else if err = json.MarshalEncode(enc, value); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndObject)
 }
 
 func CastOrDefault[T any](content *Content) *T {

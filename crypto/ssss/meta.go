@@ -30,7 +30,7 @@ type KeyMetadata struct {
 	IV  string `json:"iv,omitempty"`
 	MAC string `json:"mac,omitempty"`
 
-	Passphrase *PassphraseMetadata `json:"passphrase,omitempty"`
+	Passphrase *PassphraseMetadata `json:"passphrase,omitzero"`
 }
 
 // VerifyRecoveryKey verifies that the given passphrase is valid and returns the computed SSSS key.
@@ -150,8 +150,8 @@ func (pd *PassphraseMetadata) GetKey(passphrase string) ([]byte, error) {
 	}
 
 	bits := 256
-	if pd.Bits != 0 {
-		bits = pd.Bits
+	if pd.Bits != 0 && pd.Bits != 256 {
+		return nil, fmt.Errorf("%w: invalid bits value %d", ErrCorruptedKeyMetadata, pd.Bits)
 	}
 
 	return utils.PBKDF2SHA512([]byte(passphrase), []byte(pd.Salt), pd.Iterations, bits), nil

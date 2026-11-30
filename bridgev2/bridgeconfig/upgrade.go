@@ -132,7 +132,6 @@ func doUpgrade(helper up.Helper) {
 	}
 	helper.Copy(up.Bool, "provisioning", "allow_matrix_auth")
 	helper.Copy(up.Bool, "provisioning", "debug_endpoints")
-	helper.Copy(up.Bool, "provisioning", "fail_on_webauthn")
 	helper.Copy(up.Str, "provisioning", "request_id_header")
 	helper.Copy(up.Bool, "provisioning", "trust_incoming_request_id")
 
@@ -172,6 +171,9 @@ func doUpgrade(helper up.Helper) {
 	helper.Copy(up.Int, "backfill", "queue", "batch_delay")
 	helper.Copy(up.Int, "backfill", "queue", "max_batches")
 	helper.Copy(up.Map, "backfill", "queue", "max_batches_override")
+
+	helper.Copy(up.Str|up.Null, "proxy", "url")
+	helper.Copy(up.Str|up.Null, "proxy", "lookup_url")
 
 	helper.Copy(up.Map, "double_puppet", "servers")
 	helper.Copy(up.Bool, "double_puppet", "allow_discovery")
@@ -239,6 +241,7 @@ var SpacedBlocks = [][]string{
 	{"public_media"},
 	{"direct_media"},
 	{"backfill"},
+	{"proxy"},
 	{"double_puppet"},
 	{"encryption"},
 	{"env_config_prefix"},

@@ -9,7 +9,8 @@ package matrix
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +57,7 @@ func (br *Connector) newASIntent(userID id.UserID, getIntent func(id.UserID) *ap
 
 var _ bridgev2.MatrixAPI = (*ASIntent)(nil)
 var _ bridgev2.MarkAsDMMatrixAPI = (*ASIntent)(nil)
+var _ bridgev2.MarkAsDoneMatrixAPI = (*ASIntent)(nil)
 
 func (as *ASIntent) Matrix() *appservice.IntentAPI {
 	api := as.mx.Value()
@@ -529,8 +531,8 @@ func (as *ASIntent) SetAvatarURL(ctx context.Context, avatarURL id.ContentURIStr
 	return as.Matrix().SetAvatarURL(ctx, parsedAvatarURL)
 }
 
-func dataToFields(data any) (map[string]json.RawMessage, error) {
-	fields, ok := data.(map[string]json.RawMessage)
+func dataToFields(data any) (map[string]jsontext.Value, error) {
+	fields, ok := data.(map[string]jsontext.Value)
 	if ok {
 		return fields, nil
 	}
@@ -542,12 +544,12 @@ func dataToFields(data any) (map[string]json.RawMessage, error) {
 	return fields, err
 }
 
-func marshalField(val any) json.RawMessage {
+func marshalField(val any) jsontext.Value {
 	data, _ := canonicaljson.Marshal(val)
 	return data
 }
 
-var nullJSON = json.RawMessage("null")
+var nullJSON = jsontext.Value("null")
 
 func (as *ASIntent) SetProfile(ctx context.Context, data any) error {
 	return as.Matrix().UnstableOverwriteProfile(ctx, data)
@@ -680,6 +682,13 @@ func (as *ASIntent) CreateRoom(ctx context.Context, req *mautrix.ReqCreateRoom) 
 		return "", err
 	}
 	return resp.RoomID, nil
+}
+
+func (as *ASIntent) MarkAsDone(ctx context.Context, roomID id.RoomID) error {
+	if as.Connector.Config.Homeserver.Software != bridgeconfig.SoftwareHungry || !as.IsDoublePuppet() {
+		return nil
+	}
+	return as.Matrix().BeeperBatchArchive(ctx, roomID)
 }
 
 func (as *ASIntent) MarkAsDM(ctx context.Context, roomID id.RoomID, withUser id.UserID) error {

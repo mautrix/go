@@ -10,7 +10,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +22,6 @@ import (
 	"github.com/rs/xid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
-	"go.mau.fi/util/exhttp"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
@@ -32,12 +32,12 @@ var _ http.RoundTripper = (*ProvLogin)(nil)
 const maxClientHTTPResponseSize = 10 * 1024 * 1024
 
 func decodeGzippedClientHTTPResponse(body io.Reader, resp *bridgev2.LoginClientHTTPResponse) error {
-	decoder := json.NewDecoder(body)
-	err := decoder.Decode(resp)
+	decoder := jsontext.NewDecoder(body)
+	err := json.UnmarshalDecode(decoder, resp)
 	if err != nil {
 		return err
 	}
-	gzipBody, err := gzip.NewReader(io.MultiReader(decoder.Buffered(), body))
+	gzipBody, err := gzip.NewReader(io.MultiReader(bytes.NewReader(decoder.UnreadBuffer()), body))
 	if err != nil {
 		return err
 	}
@@ -52,15 +52,10 @@ func decodeGzippedClientHTTPResponse(body io.Reader, resp *bridgev2.LoginClientH
 
 func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.Request) {
 	log := zerolog.Ctx(r.Context())
-	loginID := r.PathValue("loginProcessID")
 	txnID := r.PathValue("txnID")
 	reqID := r.PathValue("reqID")
-	prov.loginsLock.RLock()
-	login, ok := prov.logins[loginID]
-	prov.loginsLock.RUnlock()
-	if !ok || login.UserMXID != prov.GetUser(r).MXID {
-		log.Warn().Str("login_id", loginID).Msg("Login not found")
-		mautrix.MNotFound.WithMessage("Login not found").Write(w)
+	login := prov.getLogin(w, r, true)
+	if login == nil {
 		return
 	}
 	// Bypass the size limit set in auth middleware, because the client HTTP response may be large.
@@ -70,7 +65,7 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 	if r.Header.Get("Content-Type") == bridgev2.ClientHTTPResponseGzipContentType {
 		err = decodeGzippedClientHTTPResponse(body, &resp)
 	} else {
-		err = json.NewDecoder(body).Decode(&resp)
+		err = json.UnmarshalRead(body, &resp)
 	}
 	if err != nil {
 		log.Err(err).Msg("Failed to decode request body")
@@ -120,7 +115,7 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 		return nil
 	})
 	if errors.Is(err, errReturnCurrentStep) {
-		exhttp.WriteJSONResponse(w, http.StatusOK, &RespSubmitLogin{LoginID: login.ID, LoginStep: currentStep})
+		writeLoginStep(w, r, login.ID, currentStep)
 		return
 	} else if err != nil {
 		log.Err(err).Msg("Client HTTP step rejected in pre-validation")
@@ -142,15 +137,15 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 		RespondWithError(w, err, "Internal error in login step")
 	} else if login.Ctx.Err() != nil && nextStep != nil && nextStep.Type != bridgev2.LoginStepTypeComplete {
 		if errors.Is(login.Ctx.Err(), context.DeadlineExceeded) {
-			ErrLoginTimedOut.Write(w)
+			bridgev2.ErrLoginTimedOut.Write(w)
 		} else {
-			ErrLoginCancelled.Write(w)
+			bridgev2.ErrLoginCancelled.Write(w)
 		}
 	} else {
 		log.Debug().
 			Object("next_step", nextStep).
 			Msg("Returning next login step from client HTTP response")
-		exhttp.WriteJSONResponse(w, http.StatusOK, &RespSubmitLogin{LoginID: login.ID, LoginStep: nextStep})
+		writeLoginStep(w, r, login.ID, nextStep)
 	}
 }
 

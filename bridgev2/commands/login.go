@@ -8,7 +8,8 @@ package commands
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"html"
 	"net/url"
@@ -222,11 +223,19 @@ type userInputLoginCommandState struct {
 func (uilcs *userInputLoginCommandState) promptNext(ce *Event) {
 	field := uilcs.RemainingFields[0]
 	parts := []string{fmt.Sprintf("Please enter your %s", field.Name)}
-	if field.Description != "" {
-		parts = append(parts, field.Description)
+	if field.Description.Text != "" {
+		parts = append(parts, field.Description.Text)
 	}
 	if len(field.Options) > 0 {
-		parts = append(parts, fmt.Sprintf("Options: `%s`", strings.Join(field.Options, "`, `")))
+		opts := make([]string, len(field.Options))
+		for i, opt := range field.Options {
+			if opt.Label.Text == "" || opt.Label.Text == opt.Value {
+				opts[i] = fmt.Sprintf("`%s`", opt.Value)
+			} else {
+				opts[i] = fmt.Sprintf("`%s` (%s)", opt.Value, opt.Label.Text)
+			}
+		}
+		parts = append(parts, fmt.Sprintf("Options: %s", strings.Join(opts, ", ")))
 	}
 	if field.Optional {
 		parts = append(parts, "Enter `skip` to skip this field")
@@ -542,7 +551,7 @@ type webauthnLoginCommandState struct {
 const webauthnSnippet = "Run the following JS on <%s>:\n\n```js\nconsole.log((await navigator.credentials.get({\n  publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(%s)\n})).toJSON())\n```\n\nThen paste the resulting JSON object here."
 
 func (wlcs *webauthnLoginCommandState) prompt(ce *Event, params *bridgev2.LoginWebAuthnParams) {
-	marshaledPubKey, _ := json.MarshalIndent(params.PublicKey, "", "    ")
+	marshaledPubKey, _ := json.Marshal(params.PublicKey, jsontext.WithIndent("    "))
 	ce.Reply(webauthnSnippet, params.URL, marshaledPubKey)
 	StoreCommandState(ce.User, &CommandState{
 		Next:   MinimalCommandHandlerFunc(wlcs.submit),
@@ -554,7 +563,7 @@ func (wlcs *webauthnLoginCommandState) prompt(ce *Event, params *bridgev2.LoginW
 
 func (wlcs *webauthnLoginCommandState) submit(ce *Event) {
 	rawArgBytes := []byte(strings.TrimSpace(ce.RawArgs))
-	if !json.Valid(rawArgBytes) {
+	if !jsontext.Value(rawArgBytes).IsValid() {
 		ce.Reply("Input is not valid JSON")
 		return
 	}
@@ -569,8 +578,8 @@ func (wlcs *webauthnLoginCommandState) submit(ce *Event) {
 
 func doLoginStep(ce *Event, login bridgev2.LoginProcess, step *bridgev2.LoginStep, override *bridgev2.UserLogin) {
 	ce.Log.Debug().Object("next_step", step).Msg("Got next login step")
-	if step.Instructions != "" {
-		ce.Reply(step.Instructions)
+	if step.Instructions.Text != "" {
+		ce.Reply(step.Instructions.Text)
 	}
 
 	switch step.Type {

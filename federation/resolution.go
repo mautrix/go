@@ -8,7 +8,7 @@ package federation
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -171,6 +171,8 @@ func RequestWellKnown(ctx context.Context, cli *http.Client, hostname string) (*
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("failed to prepare request: %w", err)
 	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", mautrix.DefaultUserAgent+" (.well-known fetcher)")
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("failed to send request: %w", err)
@@ -182,7 +184,7 @@ func RequestWellKnown(ctx context.Context, cli *http.Client, hostname string) (*
 		return nil, time.Time{}, fmt.Errorf("response too large: %d bytes", resp.ContentLength)
 	}
 	var respData RespWellKnown
-	err = json.NewDecoder(io.LimitReader(resp.Body, mautrix.WellKnownMaxSize)).Decode(&respData)
+	err = json.UnmarshalRead(io.LimitReader(resp.Body, mautrix.WellKnownMaxSize), &respData)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("failed to decode response: %w", err)
 	} else if respData.Server == "" {

@@ -257,6 +257,11 @@ type MarkAsDMMatrixAPI interface {
 	MarkAsDM(ctx context.Context, roomID id.RoomID, otherUser id.UserID) error
 }
 
+type MarkAsDoneMatrixAPI interface {
+	MatrixAPI
+	MarkAsDone(ctx context.Context, roomID id.RoomID) error
+}
+
 // MatrixAPIWithArbitraryRoomState is an extension of MatrixAPI that allows fetching arbitrary state events from a room.
 // This should only be used with double puppets when the bridge wants to ensure that the caller has access to the room.
 // For any other use case, use MatrixConnectorWithArbitraryRoomState instead, which uses the bridge bot.
