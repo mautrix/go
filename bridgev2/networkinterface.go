@@ -421,6 +421,8 @@ type NetworkGeneralCapabilities struct {
 	// If set, HandleMatrixTyping is called again at this interval for users who are still typing.
 	// This should be set for networks where typing notifications expire unless they're repeated.
 	TypingRepeatInterval time.Duration
+	// Should Matrix redactions of a single message part delete all parts of that message?
+	DeleteAllParts bool
 }
 
 // NetworkAPI is an interface representing a remote network client for a single user login.

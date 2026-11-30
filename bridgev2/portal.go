@@ -2741,6 +2741,24 @@ func (portal *Portal) handleMatrixRedaction(
 	if err != nil {
 		log.Err(err).Msg("Failed to delete redacted event from database")
 	}
+	if redactionTargetMsg != nil && portal.Bridge.Network.GetCapabilities().DeleteAllParts {
+		parts, err := portal.Bridge.DB.Message.GetAllPartsByID(ctx, redactionTargetMsg.Room.Receiver, redactionTargetMsg.ID)
+		if err != nil {
+			log.Err(err).Msg("Failed to get all parts of redacted message from database")
+		} else if len(parts) > 0 {
+			intent, _ := portal.getIntentForMXID(ctx, evt.Sender)
+			if intent == nil {
+				intent = portal.Bridge.Bot
+			}
+			res := portal.redactMessageParts(ctx, parts, intent, time.UnixMilli(evt.Timestamp), "", content.DontRenderPlaceholder)
+			if res.Success {
+				err = portal.Bridge.DB.Message.DeleteAllParts(ctx, redactionTargetMsg.Room.Receiver, redactionTargetMsg.ID)
+				if err != nil {
+					log.Err(err).Msg("Failed to delete all parts of redacted message from database")
+				}
+			}
+		}
+	}
 	return EventHandlingResultSuccess.WithMSS()
 }
 
