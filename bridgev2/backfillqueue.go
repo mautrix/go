@@ -184,6 +184,12 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 			mt.Portal.nextBackfillDoneCallback = nil
 		}
 	}()
+	if mt.Portal.backgroundCtx.Err() != nil {
+		log.Debug().Msg("Skipping manual backfill as the portal was deleted")
+		completed = true
+		err = ErrPortalIsDeleted
+		return
+	}
 	var task *database.BackfillTask
 	var dispatched bool
 	updateTask := false
@@ -356,6 +362,10 @@ func (br *Bridge) getPortalAndDoBackfillTask(ctx context.Context, task *database
 		portal.backfillLock.Lock()
 	}
 	defer portal.backfillLock.Unlock()
+	if portal.backgroundCtx.Err() != nil {
+		log.Debug().Msg("Portal was deleted before backfill task started")
+		return false, nil
+	}
 	return portal.doBackfillTask(ctx, login, task, nil)
 }
 

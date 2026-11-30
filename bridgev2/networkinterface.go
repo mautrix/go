@@ -609,7 +609,7 @@ type FetchMessagesResponse struct {
 	// When sending forward backfill (or the first batch in a room), this field can be set
 	// to mark the messages as read immediately after backfilling.
 	MarkRead bool
-	// When sending forward backfill without MarkRead, this field can be set to mark messages
+	// When sending forward backfill (or the first batch in a room) without MarkRead, this field can be set to mark messages
 	// up to this timestamp as read after backfilling.
 	ReadUpTo time.Time
 
