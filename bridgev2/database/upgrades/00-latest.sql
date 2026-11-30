@@ -1,4 +1,4 @@
--- v0 -> v35 (compatible with v9+): Latest revision
+-- v0 -> v36 (compatible with v9+): Latest revision
 CREATE TABLE "user" (
 	bridge_id       TEXT NOT NULL,
 	mxid            TEXT NOT NULL,
@@ -128,6 +128,7 @@ CREATE TABLE message (
 );
 CREATE INDEX message_room_idx ON message (bridge_id, room_id, room_receiver);
 CREATE INDEX message_room_timestamp_idx ON message (bridge_id, room_id, room_receiver, timestamp);
+CREATE INDEX message_thread_root_idx ON message (bridge_id, room_receiver, thread_root_id);
 
 CREATE TABLE disappearing_message (
 	bridge_id    TEXT   NOT NULL,
