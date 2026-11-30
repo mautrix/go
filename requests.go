@@ -445,6 +445,10 @@ type BeeperInboxDone struct {
 	AtOrder int64 `json:"at_order"`
 }
 
+type ReqBeeperBatchArchive struct {
+	RoomIDs []id.RoomID `json:"room_ids"`
+}
+
 type ReqSetBeeperInboxState struct {
 	MarkedUnread *bool              `json:"marked_unread,omitzero"`
 	Done         *BeeperInboxDone   `json:"done,omitzero"`
