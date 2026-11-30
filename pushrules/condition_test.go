@@ -90,7 +90,7 @@ func newMatchPushCondition(key, pattern string) *pushrules.PushCondition {
 	return &pushrules.PushCondition{
 		Kind:    pushrules.KindEventMatch,
 		Key:     key,
-		Pattern: pattern,
+		Pattern: &pattern,
 	}
 }
 

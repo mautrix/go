@@ -16,6 +16,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.mau.fi/util/glob"
+	"go.mau.fi/util/ptr"
 
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -63,7 +64,7 @@ type PushCondition struct {
 	// The dot-separated field of the event to match. Only applicable if kind is EventMatch.
 	Key string `json:"key,omitempty"`
 	// The glob-style pattern to match the field against. Only applicable if kind is EventMatch.
-	Pattern string `json:"pattern,omitempty"`
+	Pattern *string `json:"pattern,omitzero"`
 	// The exact value to match the field against. Only applicable if kind is EventPropertyIs or EventPropertyContains.
 	Value any `json:"value,omitzero"`
 	// The condition that needs to be fulfilled for RoomMemberCount-type conditions.
@@ -227,7 +228,7 @@ func (cond *PushCondition) matchValue(evt *event.Event) bool {
 
 	switch cond.Kind {
 	case KindEventMatch, KindRelatedEventMatch, KindUnstableRelatedEventMatch:
-		pattern := glob.CompileWithImplicitContains(cond.Pattern)
+		pattern := glob.CompileWithImplicitContains(ptr.Val(cond.Pattern))
 		if pattern == nil {
 			return false
 		}
