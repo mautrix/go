@@ -44,6 +44,12 @@ var ErrLoginTimedOut = RespError{
 	StatusCode: http.StatusGone,
 }
 
+var ErrLoginDisconnected = RespError{
+	ErrCode:    "FI.MAU.BRIDGE.LOGIN_DISCONNECTED",
+	Err:        "Disconnected from server during login",
+	StatusCode: http.StatusGone,
+}
+
 var ErrMissingClientCapability = RespError{
 	ErrCode:    "FI.MAU.BRIDGE.MISSING_CLIENT_CAPABILITY",
 	Err:        "This login requires a capability that the client doesn't support",
