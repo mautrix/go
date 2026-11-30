@@ -984,7 +984,6 @@ type ReqSync struct {
 	UseStateAfter   bool
 	BeeperStreaming bool
 	Client          *http.Client
-	// ResponseHandler replaces the default decoding of the response body into RespSync, overriding StreamResponse.
 	ResponseHandler ClientResponseHandler
 }
 
