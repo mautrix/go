@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 )
 
 // TypeMap is a mapping from event type to the content struct type.
@@ -176,11 +175,24 @@ func (content *Content) MarshalJSONTo(enc *jsontext.Encoder) error {
 		}
 		return json.MarshalEncode(enc, content.Parsed)
 	} else if content.Parsed != nil {
+		// It needs to produce JSON, where:
+		// * content.Parsed is applied after content.Raw
+		// * Custom marshalers are respected inside content.Parsed
+		// * Custom field inside nested objects of content.Raw are preserved,
+		//   even if content.Parsed contains the higher-level objects.
+		// * content.Raw is not modified
 		parsed, err := json.Marshal(content.Parsed)
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(parsed, &contentMerger{enc: enc, raw: content.Raw})
+		switch kind := jsontext.Value(parsed).Kind(); kind {
+		case jsontext.KindNull:
+			return json.MarshalEncode(enc, content.Raw)
+		case jsontext.KindBeginObject:
+			return json.Unmarshal(parsed, &contentMerger{enc: enc, raw: content.Raw})
+		default:
+			return fmt.Errorf("parsed content must be an object, got %s", kind)
+		}
 	}
 	return json.MarshalEncode(enc, content.Raw)
 }
@@ -218,17 +230,7 @@ type contentMerger struct {
 }
 
 func (cm *contentMerger) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	switch kind := dec.PeekKind(); kind {
-	case jsontext.KindNull:
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-		return json.MarshalEncode(cm.enc, cm.raw)
-	case jsontext.KindBeginObject:
-		return mergeObject(cm.enc, dec, cm.raw)
-	default:
-		return fmt.Errorf("parsed content must be an object, got %s", kind)
-	}
+	return mergeObject(cm.enc, dec, cm.raw)
 }
 
 func mergeObject(enc *jsontext.Encoder, dec *jsontext.Decoder, raw map[string]any) error {
@@ -265,8 +267,15 @@ func mergeObject(enc *jsontext.Encoder, dec *jsontext.Decoder, raw map[string]an
 	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
+	if len(overridden) == len(raw) {
+		return enc.WriteToken(jsontext.EndObject)
+	}
+	skip := make(map[string]struct{}, len(overridden))
+	for _, key := range overridden {
+		skip[key] = struct{}{}
+	}
 	for key, value := range raw {
-		if slices.Contains(overridden, key) {
+		if _, ok := skip[key]; ok {
 			continue
 		}
 		if err := enc.WriteToken(jsontext.String(key)); err != nil {
