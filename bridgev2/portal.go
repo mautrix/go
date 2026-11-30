@@ -2752,7 +2752,7 @@ func (portal *Portal) handleMatrixRedaction(
 			}
 			res := portal.redactMessageParts(ctx, parts, intent, time.UnixMilli(evt.Timestamp), "", content.DontRenderPlaceholder)
 			if res.Success {
-				err = portal.Bridge.DB.Message.DeleteAllParts(ctx, portal.Receiver, redactionTargetMsg.ID)
+				err = portal.Bridge.DB.Message.DeleteAllParts(ctx, redactionTargetMsg.Room.Receiver, redactionTargetMsg.ID)
 				if err != nil {
 					log.Err(err).Msg("Failed to delete all parts of redacted message from database")
 				}
