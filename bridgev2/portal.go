@@ -5959,11 +5959,6 @@ func (portal *Portal) Delete(ctx context.Context) error {
 	if portal.backgroundCtx.Err() != nil {
 		return nil
 	}
-	portal.backfillLock.Lock()
-	defer portal.backfillLock.Unlock()
-	if portal.backgroundCtx.Err() != nil {
-		return nil
-	}
 	portal.removeInPortalCache(ctx, false)
 	err := portal.safeDBDelete(ctx)
 	if err != nil {

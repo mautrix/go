@@ -611,10 +611,18 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 	if markRead {
 		req.MarkReadBy = source.UserMXID
 	}
+	if portal.backgroundCtx.Err() != nil {
+		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not sending backfill messages")
+		return nil
+	}
 	_, err := portal.Bridge.Matrix.BatchSend(ctx, portal.MXID, req, out.Extras)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to send backfill messages")
 		return err
+	}
+	if portal.backgroundCtx.Err() != nil {
+		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not saving backfilled messages")
+		return nil
 	}
 	// TODO mass insert disappearing messages
 	for _, msg := range out.Disappear {
