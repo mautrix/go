@@ -8,6 +8,7 @@ package bridgev2
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -162,9 +163,11 @@ func (br *Bridge) resendSpaceBridgeInfo(ctx context.Context) {
 			continue
 		}
 		_, err := br.Bot.SendState(ctx, spaceRoom, event.StateBridge, "", &event.Content{Parsed: login.spaceBridgeInfo()}, time.Now())
-		if err != nil {
+		if err != nil && !errors.Is(err, mautrix.MForbidden) && !errors.Is(err, mautrix.MNotFound) {
 			failed++
 			log.Err(err).Stringer("space_room_id", spaceRoom).Str("user_login_id", string(login.ID)).Msg("Failed to send bridge info to space")
+		} else if err != nil {
+			log.Warn().Err(err).Stringer("space_room_id", spaceRoom).Str("user_login_id", string(login.ID)).Msg("Can't send bridge info to space")
 		} else {
 			sent++
 		}
