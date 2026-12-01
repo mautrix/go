@@ -172,7 +172,7 @@ func (pl *PowerLevelsEventContent) isCreator(userID id.UserID) bool {
 }
 
 func (pl *PowerLevelsEventContent) EnsureUserLevelAs(actor, target id.UserID, level int) bool {
-	if pl.isCreator(target) {
+	if pl.isCreator(target) || target == "" {
 		return false
 	}
 	existingLevel := pl.GetUserLevel(target)

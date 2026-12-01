@@ -4612,6 +4612,9 @@ type PowerLevelOverrides struct {
 	Redact        *int
 	RoomMention   *int
 
+	// Note: this should not be used for normal member power levels. Use the PowerLevel field in ChatMember instead.
+	ExtraUsers map[id.UserID]int
+
 	Custom func(*event.PowerLevelsEventContent) bool
 }
 
@@ -4622,6 +4625,17 @@ func allowChange(newLevel *int, oldLevel, actorLevel int) bool {
 	return newLevel != nil &&
 		*newLevel <= actorLevel && oldLevel <= actorLevel &&
 		oldLevel != *newLevel
+}
+
+func (plc *PowerLevelOverrides) AddCustom(fn func(*event.PowerLevelsEventContent) bool) {
+	if plc.Custom == nil {
+		plc.Custom = fn
+		return
+	}
+	prev := plc.Custom
+	plc.Custom = func(content *event.PowerLevelsEventContent) bool {
+		return prev(content) || fn(content)
+	}
 }
 
 func (plc *PowerLevelOverrides) Apply(actor id.UserID, content *event.PowerLevelsEventContent) (changed bool) {
@@ -4671,6 +4685,9 @@ func (plc *PowerLevelOverrides) Apply(actor id.UserID, content *event.PowerLevel
 	}
 	for evtType, level := range plc.Events {
 		changed = content.EnsureEventLevelAs(actor, evtType, level) || changed
+	}
+	for userID, level := range plc.ExtraUsers {
+		changed = content.EnsureUserLevelAs(actor, userID, level) || changed
 	}
 	if plc.Custom != nil {
 		changed = plc.Custom(content) || changed
