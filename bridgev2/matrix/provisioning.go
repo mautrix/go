@@ -495,20 +495,20 @@ type WritableError interface {
 }
 
 func RespondWithError(w http.ResponseWriter, err error, message string) {
+	respondWithError(w, err, message, "")
+}
+
+func respondWithLoginError(w http.ResponseWriter, err error, message string) {
+	respondWithError(w, err, message, mautrix.LoginErrorKindInternal)
+}
+
+func respondWithError(w http.ResponseWriter, err error, message string, fallbackKind mautrix.LoginErrorKind) {
 	if we, ok := errors.AsType[WritableError](err); ok {
 		we.Write(w)
 	} else if errors.Is(err, bridgev2.ErrNotLoggedIn) {
 		mautrix.MForbidden.WithMessage("Login is not logged in").Write(w)
 	} else {
-		mautrix.MUnknown.WithMessage(message).WithInternalError(err).Write(w)
-	}
-}
-
-func respondWithLoginError(w http.ResponseWriter, err error, message string) {
-	if we, ok := errors.AsType[WritableError](err); ok {
-		we.Write(w)
-	} else {
-		mautrix.MUnknown.WithMessage(message).WithInternalError(err).WithLoginErrorKind(mautrix.LoginErrorKindInternal).Write(w)
+		mautrix.MUnknown.WithMessage(message).WithInternalError(err).WithLoginErrorKind(fallbackKind).Write(w)
 	}
 }
 
