@@ -146,25 +146,33 @@ func (ul *UserLogin) spaceBridgeInfo() *event.BridgeEventContent {
 }
 
 func (br *Bridge) resendSpaceBridgeInfo(ctx context.Context) {
-	log := zerolog.Ctx(ctx).With().Str("action", "resend space bridge info").Logger()
-	br.cacheLock.Lock()
-	logins := make([]*UserLogin, 0, len(br.userLoginsByID))
-	for _, login := range br.userLoginsByID {
-		if login.SpaceRoom != "" {
-			logins = append(logins, login)
-		}
+	if !br.Config.PersonalFilteringSpaces {
+		return
 	}
-	br.cacheLock.Unlock()
-	failed := 0
-	for _, login := range logins {
-		_, err := br.Bot.SendState(ctx, login.SpaceRoom, event.StateBridge, "", &event.Content{Parsed: login.spaceBridgeInfo()}, time.Now())
+	log := zerolog.Ctx(ctx).With().Str("action", "resend space bridge info").Logger()
+	var sent, failed int
+	for _, login := range br.GetAllCachedUserLogins() {
+		if ctx.Err() != nil {
+			return
+		}
+		login.spaceCreateLock.Lock()
+		spaceRoom := login.SpaceRoom
+		login.spaceCreateLock.Unlock()
+		if spaceRoom == "" {
+			continue
+		}
+		_, err := br.Bot.SendState(ctx, spaceRoom, event.StateBridge, "", &event.Content{Parsed: login.spaceBridgeInfo()}, time.Now())
 		if err != nil {
 			failed++
-			log.Err(err).Stringer("space_room_id", login.SpaceRoom).Str("user_login_id", string(login.ID)).Msg("Failed to send bridge info to space")
+			log.Err(err).Stringer("space_room_id", spaceRoom).Str("user_login_id", string(login.ID)).Msg("Failed to send bridge info to space")
+		} else {
+			sent++
 		}
 	}
-	br.DB.KV.Set(ctx, database.KeySpaceBridgeInfoSent, "true")
-	log.Info().Int("space_count", len(logins)).Int("failed_count", failed).Msg("Resent bridge info to personal filtering spaces")
+	if failed == 0 {
+		br.DB.KV.Set(ctx, database.KeySpaceBridgeInfoSent, "true")
+	}
+	log.Info().Int("sent_count", sent).Int("failed_count", failed).Msg("Resent bridge info to personal filtering spaces")
 }
 
 func (ul *UserLogin) GetSpaceRoom(ctx context.Context) (id.RoomID, error) {
