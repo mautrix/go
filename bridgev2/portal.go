@@ -2984,10 +2984,18 @@ func (portal *Portal) getRelationMeta(
 	var err error
 	if currentMsg.ReplyTo != nil {
 		replyTo, err = getTargetMessageWithAltID[database.Message](ctx, source, currentMsg.ReplyTo.MessageID, nil, func(targetMsg networkid.MessageID) (*database.Message, error) {
-			return portal.Bridge.DB.Message.GetFirstOrSpecificPartByID(ctx, portal.Receiver, networkid.MessageOptionalPartID{
+			msg, err := portal.Bridge.DB.Message.GetFirstOrSpecificPartByID(ctx, portal.Receiver, networkid.MessageOptionalPartID{
 				MessageID: targetMsg,
 				PartID:    currentMsg.ReplyTo.PartID,
 			})
+			if msg != nil && msg.HasFakeMXID() {
+				log.Debug().
+					Str("target_message_id", string(targetMsg)).
+					Str("target_part_id", string(msg.PartID)).
+					Msg("Ignoring reply target with fake event ID")
+				return nil, err
+			}
+			return msg, err
 		})
 		if err != nil {
 			log.Err(err).Msg("Failed to get reply target message from database")
