@@ -168,33 +168,33 @@ type RespError struct {
 	StatusCode  int
 	ExtraHeader map[string]string
 
-	CanRetry      bool
-	Kind          ErrorKind
-	OAuth         bool
-	InternalError string
+	CanRetry       bool
+	LoginErrorKind LoginErrorKind
+	OAuth          bool
+	InternalError  string
 }
 
-// ErrorKind classifies the cause of an error, so that clients and analytics can tell
+// LoginErrorKind classifies the cause of a bridge login failure, so that clients and analytics can tell
 // user-caused failures apart from bridge or remote network failures without hardcoding errcodes.
-// It is serialized in the com.beeper.error_kind field.
-type ErrorKind string
+// It is serialized in the com.beeper.login_error_kind field.
+type LoginErrorKind string
 
 const (
-	// ErrorKindUnknown is never sent, it's the value consumers should report for errors with no kind.
-	ErrorKindUnknown ErrorKind = "unknown"
-	// ErrorKindUserInput means the user entered something wrong, like a password, code or phone number.
-	ErrorKindUserInput ErrorKind = "user_input"
-	// ErrorKindUserAccount means the user's account can't be used, e.g. it's ineligible, has no phone number,
+	// LoginErrorKindUnknown is never sent, it's the value consumers should report for errors with no kind.
+	LoginErrorKindUnknown LoginErrorKind = "unknown"
+	// LoginErrorKindUserInput means the user entered something wrong, like a password, code or phone number.
+	LoginErrorKindUserInput LoginErrorKind = "user_input"
+	// LoginErrorKindUserAccount means the user's account can't be used, e.g. it's ineligible, has no phone number,
 	// requires 2FA, or the user has too many logins.
-	ErrorKindUserAccount ErrorKind = "user_account"
-	// ErrorKindAbandoned means the user timed out or cancelled the process.
-	ErrorKindAbandoned ErrorKind = "abandoned"
-	// ErrorKindRemoteLimit means the remote network rate limited or blocked the request.
-	ErrorKindRemoteLimit ErrorKind = "remote_limit"
-	// ErrorKindUnsupported means the remote network asked for a flow or checkpoint the bridge doesn't handle.
-	ErrorKindUnsupported ErrorKind = "unsupported"
-	// ErrorKindInternal means a bug or crash in the bridge.
-	ErrorKindInternal ErrorKind = "internal"
+	LoginErrorKindUserAccount LoginErrorKind = "user_account"
+	// LoginErrorKindAbandoned means the user timed out or cancelled the process.
+	LoginErrorKindAbandoned LoginErrorKind = "abandoned"
+	// LoginErrorKindRemoteLimit means the remote network rate limited or blocked the request.
+	LoginErrorKindRemoteLimit LoginErrorKind = "remote_limit"
+	// LoginErrorKindUnsupported means the remote network asked for a flow or checkpoint the bridge doesn't handle.
+	LoginErrorKindUnsupported LoginErrorKind = "unsupported"
+	// LoginErrorKindInternal means a bug or crash in the bridge.
+	LoginErrorKindInternal LoginErrorKind = "internal"
 )
 
 func (e *RespError) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -205,8 +205,8 @@ func (e *RespError) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	e.ErrCode, _ = e.ExtraData["errcode"].(string)
 	e.Err, _ = e.ExtraData["error"].(string)
 	e.CanRetry, _ = e.ExtraData["com.beeper.can_retry"].(bool)
-	kind, _ := e.ExtraData["com.beeper.error_kind"].(string)
-	e.Kind = ErrorKind(kind)
+	kind, _ := e.ExtraData["com.beeper.login_error_kind"].(string)
+	e.LoginErrorKind = LoginErrorKind(kind)
 	e.InternalError, _ = e.ExtraData["fi.mau.internal_error"].(string)
 	return nil
 }
@@ -233,10 +233,10 @@ func (e *RespError) MarshalJSONTo(enc *jsontext.Encoder) error {
 	} else {
 		delete(data, "com.beeper.can_retry")
 	}
-	if e.Kind != "" {
-		data["com.beeper.error_kind"] = e.Kind
+	if e.LoginErrorKind != "" {
+		data["com.beeper.login_error_kind"] = e.LoginErrorKind
 	} else {
-		delete(data, "com.beeper.error_kind")
+		delete(data, "com.beeper.login_error_kind")
 	}
 	if e.InternalError != "" {
 		data["fi.mau.internal_error"] = e.InternalError
@@ -278,8 +278,8 @@ func (e RespError) WithCanRetry(canRetry bool) RespError {
 	return e
 }
 
-func (e RespError) WithKind(kind ErrorKind) RespError {
-	e.Kind = kind
+func (e RespError) WithLoginErrorKind(kind LoginErrorKind) RespError {
+	e.LoginErrorKind = kind
 	return e
 }
 

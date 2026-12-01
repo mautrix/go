@@ -150,8 +150,8 @@ func (re RespError) WithInternalError(err error) RespError {
 	return RespError(mautrix.RespError(re).WithInternalError(err))
 }
 
-func (re RespError) WithKind(kind mautrix.ErrorKind) RespError {
-	return RespError(mautrix.RespError(re).WithKind(kind))
+func (re RespError) WithLoginErrorKind(kind mautrix.LoginErrorKind) RespError {
+	return RespError(mautrix.RespError(re).WithLoginErrorKind(kind))
 }
 
 func (re RespError) WithMessage(msg string, args ...any) RespError {
@@ -168,5 +168,5 @@ func WrapRespErrManual(err error, code string, status int) RespError {
 }
 
 func WrapRespErr(err error, target mautrix.RespError) RespError {
-	return RespError{ErrCode: target.ErrCode, Err: err.Error(), StatusCode: target.StatusCode, Kind: target.Kind}
+	return RespError{ErrCode: target.ErrCode, Err: err.Error(), StatusCode: target.StatusCode, LoginErrorKind: target.LoginErrorKind}
 }

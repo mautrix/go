@@ -16,30 +16,30 @@ import (
 	"maunium.net/go/mautrix"
 )
 
-func TestRespError_Kind_RoundTrip(t *testing.T) {
-	orig := mautrix.MForbidden.WithMessage("meow").WithKind(mautrix.ErrorKindUserAccount)
+func TestRespError_LoginErrorKind_RoundTrip(t *testing.T) {
+	orig := mautrix.MForbidden.WithMessage("meow").WithLoginErrorKind(mautrix.LoginErrorKindUserAccount)
 	data, err := json.Marshal(&orig)
 	require.NoError(t, err)
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(data, &raw))
-	assert.Equal(t, "user_account", raw["com.beeper.error_kind"])
+	assert.Equal(t, "user_account", raw["com.beeper.login_error_kind"])
 
 	var parsed mautrix.RespError
 	require.NoError(t, json.Unmarshal(data, &parsed))
-	assert.Equal(t, mautrix.ErrorKindUserAccount, parsed.Kind)
+	assert.Equal(t, mautrix.LoginErrorKindUserAccount, parsed.LoginErrorKind)
 	assert.Equal(t, "M_FORBIDDEN", parsed.ErrCode)
 }
 
-func TestRespError_Kind_OmittedWhenUnset(t *testing.T) {
+func TestRespError_LoginErrorKind_OmittedWhenUnset(t *testing.T) {
 	orig := mautrix.MForbidden.WithMessage("meow")
 	data, err := json.Marshal(&orig)
 	require.NoError(t, err)
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(data, &raw))
-	_, ok := raw["com.beeper.error_kind"]
+	_, ok := raw["com.beeper.login_error_kind"]
 	assert.False(t, ok)
 
 	var parsed mautrix.RespError
 	require.NoError(t, json.Unmarshal(data, &parsed))
-	assert.Equal(t, mautrix.ErrorKind(""), parsed.Kind)
+	assert.Equal(t, mautrix.LoginErrorKind(""), parsed.LoginErrorKind)
 }

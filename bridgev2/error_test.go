@@ -27,13 +27,13 @@ func TestRespError_As(t *testing.T) {
 	assert.Equal(t, reMautrixErr, mautrixErr)
 }
 
-func TestRespError_WithKind(t *testing.T) {
+func TestRespError_WithLoginErrorKind(t *testing.T) {
 	bridgeErr := bridgev2.ErrLoginTimedOut.WithMessage("meow")
-	assert.Equal(t, mautrix.ErrorKindAbandoned, bridgeErr.Kind)
-	bridgeErr = bridgeErr.WithKind(mautrix.ErrorKindInternal)
-	assert.Equal(t, mautrix.ErrorKindInternal, bridgeErr.Kind)
-	assert.Equal(t, mautrix.ErrorKindAbandoned, bridgev2.ErrLoginTimedOut.Kind)
+	assert.Equal(t, mautrix.LoginErrorKindAbandoned, bridgeErr.LoginErrorKind)
+	bridgeErr = bridgeErr.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
+	assert.Equal(t, mautrix.LoginErrorKindInternal, bridgeErr.LoginErrorKind)
+	assert.Equal(t, mautrix.LoginErrorKindAbandoned, bridgev2.ErrLoginTimedOut.LoginErrorKind)
 	reMautrixErr, ok := errors.AsType[mautrix.RespError](bridgeErr)
 	require.True(t, ok)
-	assert.Equal(t, mautrix.ErrorKindInternal, reMautrixErr.Kind)
+	assert.Equal(t, mautrix.LoginErrorKindInternal, reMautrixErr.LoginErrorKind)
 }

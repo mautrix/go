@@ -34,17 +34,17 @@ var ErrLoginStepCancelled = RespError{
 }
 
 var ErrLoginCancelled = RespError{
-	ErrCode:    "FI.MAU.BRIDGE.LOGIN_CANCELLED",
-	Err:        "Login process was cancelled",
-	StatusCode: http.StatusGone,
-	Kind:       mautrix.ErrorKindAbandoned,
+	ErrCode:        "FI.MAU.BRIDGE.LOGIN_CANCELLED",
+	Err:            "Login process was cancelled",
+	StatusCode:     http.StatusGone,
+	LoginErrorKind: mautrix.LoginErrorKindAbandoned,
 }
 
 var ErrLoginTimedOut = RespError{
-	ErrCode:    "FI.MAU.BRIDGE.LOGIN_TIMED_OUT",
-	Err:        "Login process timed out",
-	StatusCode: http.StatusGone,
-	Kind:       mautrix.ErrorKindAbandoned,
+	ErrCode:        "FI.MAU.BRIDGE.LOGIN_TIMED_OUT",
+	Err:            "Login process timed out",
+	StatusCode:     http.StatusGone,
+	LoginErrorKind: mautrix.LoginErrorKindAbandoned,
 }
 
 var ErrLoginDisconnected = RespError{

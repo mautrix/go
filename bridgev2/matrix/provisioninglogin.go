@@ -98,7 +98,7 @@ const (
 const loginTimeout = 30 * time.Minute
 
 var ErrNilStep = errors.New("bridge returned nil step with no error")
-var ErrTooManyLogins = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.TOO_MANY_LOGINS", Err: "Maximum number of logins exceeded", StatusCode: http.StatusForbidden, Kind: mautrix.ErrorKindUserAccount}
+var ErrTooManyLogins = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.TOO_MANY_LOGINS", Err: "Maximum number of logins exceeded", StatusCode: http.StatusForbidden, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
 
 // Deprecated: kept for backward compatibility, use bridgev2.ErrLoginCancelled.
 var ErrLoginCancelled = bridgev2.ErrLoginCancelled
@@ -106,7 +106,7 @@ var ErrLoginCancelled = bridgev2.ErrLoginCancelled
 // Deprecated: kept for backward compatibility, use bridgev2.ErrLoginTimedOut.
 var ErrLoginTimedOut = bridgev2.ErrLoginTimedOut
 
-var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: "Login process may have been lost because the bridge restarted", StatusCode: http.StatusGone, Kind: mautrix.ErrorKindInternal}
+var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: "Login process may have been lost because the bridge restarted", StatusCode: http.StatusGone, LoginErrorKind: mautrix.LoginErrorKindInternal}
 var ErrLoginAlreadyFinished = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED", Err: "Login process was already finished", StatusCode: http.StatusGone}
 
 func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +140,7 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 	login, err := prov.net.CreateLogin(r.Context(), user, r.PathValue("flowID"))
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to create login process")
-		RespondWithError(w, err, "Internal error creating login process")
+		respondWithLoginError(w, err, "Internal error creating login process")
 		return
 	}
 	loginID := xid.New().String()
@@ -198,7 +198,7 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 	firstStep, err := provLogin.step.GetNext()
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to start login")
-		RespondWithError(w, err, "Internal error starting login")
+		respondWithLoginError(w, err, "Internal error starting login")
 		return
 	}
 	zerolog.Ctx(r.Context()).Info().
@@ -221,7 +221,7 @@ func (prov *ProvisioningAPI) getLogin(w http.ResponseWriter, r *http.Request, al
 		return login
 	} else if allowCompleted && login == nil && completedLogin != nil && completedLogin.userID == prov.GetUser(r).MXID {
 		if completedLogin.err != nil {
-			RespondWithError(w, completedLogin.err, "Internal error in login step")
+			respondWithLoginError(w, completedLogin.err, "Internal error in login step")
 			return nil
 		}
 		writeLoginStep(w, r, loginID, &bridgev2.LoginStep{
@@ -242,7 +242,7 @@ func (prov *ProvisioningAPI) getLogin(w http.ResponseWriter, r *http.Request, al
 		return nil
 	}
 	zerolog.Ctx(r.Context()).Warn().Str("login_id", loginID).Msg("Login not found")
-	mautrix.MNotFound.WithMessage("Login not found").WithKind(mautrix.ErrorKindAbandoned).Write(w)
+	mautrix.MNotFound.WithMessage("Login not found").WithLoginErrorKind(mautrix.LoginErrorKindAbandoned).Write(w)
 	return nil
 }
 
@@ -287,7 +287,7 @@ func (prov *ProvisioningAPI) PostLoginStep(w http.ResponseWriter, r *http.Reques
 	resp, err := prov.doLoginStep(r.Context(), login, stepType, stepID, txnID, params, rawParams)
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to complete login step")
-		RespondWithError(w, err, "Internal error in login step")
+		respondWithLoginError(w, err, "Internal error in login step")
 	} else {
 		writeLoginStep(w, r, login.ID, resp)
 	}
@@ -310,7 +310,7 @@ func (prov *ProvisioningAPI) PostLoginStepCancel(w http.ResponseWriter, r *http.
 	nextStep, err := prov.cancelLoginStep(r.Context(), login, r.PathValue("stepID"), r.URL.Query().Get("txn_id"))
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to cancel login step")
-		RespondWithError(w, err, "Internal error cancelling login step")
+		respondWithLoginError(w, err, "Internal error cancelling login step")
 	} else {
 		writeLoginStep(w, r, login.ID, nextStep)
 	}
