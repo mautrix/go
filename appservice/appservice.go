@@ -173,6 +173,7 @@ type AppService struct {
 	SpecVersions *mautrix.RespVersions
 
 	DefaultHTTPRetries int
+	RequestTraceLog    bool
 
 	Live  bool
 	Ready bool
@@ -395,6 +396,7 @@ func (as *AppService) NewMautrixClient(userID id.UserID) *mautrix.Client {
 		Client:              as.HTTPClient,
 		DefaultHTTPRetries:  as.DefaultHTTPRetries,
 		SpecVersions:        as.SpecVersions,
+		RequestTraceLog:     as.RequestTraceLog,
 	}
 }
 
