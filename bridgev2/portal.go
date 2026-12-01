@@ -4627,15 +4627,32 @@ func allowChange(newLevel *int, oldLevel, actorLevel int) bool {
 		oldLevel != *newLevel
 }
 
-func (plc *PowerLevelOverrides) AddCustom(fn func(*event.PowerLevelsEventContent) bool) {
+func (plc *PowerLevelOverrides) SetEvent(evtType event.Type, level int) *PowerLevelOverrides {
+	if plc.Events == nil {
+		plc.Events = make(map[event.Type]int)
+	}
+	plc.Events[evtType] = level
+	return plc
+}
+
+func (plc *PowerLevelOverrides) SetExtraUser(userID id.UserID, level int) *PowerLevelOverrides {
+	if plc.ExtraUsers == nil {
+		plc.ExtraUsers = make(map[id.UserID]int)
+	}
+	plc.ExtraUsers[userID] = level
+	return plc
+}
+
+func (plc *PowerLevelOverrides) AddCustom(fn func(*event.PowerLevelsEventContent) bool) *PowerLevelOverrides {
 	if plc.Custom == nil {
 		plc.Custom = fn
-		return
+		return plc
 	}
 	prev := plc.Custom
 	plc.Custom = func(content *event.PowerLevelsEventContent) bool {
 		return prev(content) || fn(content)
 	}
+	return plc
 }
 
 func (plc *PowerLevelOverrides) Apply(actor id.UserID, content *event.PowerLevelsEventContent) (changed bool) {
