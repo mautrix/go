@@ -1,5 +1,6 @@
 ## unreleased
 
+* *(event)* Added `Unrecognized` to `LinkPreview` for the OpenGraph properties outside the known fields.
 * **Breaking change *(all)*** Switched to encoding/json/v2.
   * Compiling with Go 1.26 now requires `GOEXPERIMENT=jsonv2`. Go 1.27+ will
     build out of the box.
