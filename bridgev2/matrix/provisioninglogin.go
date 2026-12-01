@@ -98,7 +98,7 @@ const (
 const loginTimeout = 30 * time.Minute
 
 var ErrNilStep = errors.New("bridge returned nil step with no error")
-var ErrTooManyLogins = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.TOO_MANY_LOGINS", Err: "Maximum number of logins exceeded", StatusCode: http.StatusForbidden}
+var ErrTooManyLogins = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.TOO_MANY_LOGINS", Err: "Maximum number of logins exceeded", StatusCode: http.StatusForbidden, Kind: mautrix.ErrorKindUserAccount}
 
 // Deprecated: kept for backward compatibility, use bridgev2.ErrLoginCancelled.
 var ErrLoginCancelled = bridgev2.ErrLoginCancelled
@@ -106,7 +106,7 @@ var ErrLoginCancelled = bridgev2.ErrLoginCancelled
 // Deprecated: kept for backward compatibility, use bridgev2.ErrLoginTimedOut.
 var ErrLoginTimedOut = bridgev2.ErrLoginTimedOut
 
-var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: "Login process may have been lost because the bridge restarted", StatusCode: http.StatusGone}
+var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: "Login process may have been lost because the bridge restarted", StatusCode: http.StatusGone, Kind: mautrix.ErrorKindInternal}
 var ErrLoginAlreadyFinished = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED", Err: "Login process was already finished", StatusCode: http.StatusGone}
 
 func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +242,7 @@ func (prov *ProvisioningAPI) getLogin(w http.ResponseWriter, r *http.Request, al
 		return nil
 	}
 	zerolog.Ctx(r.Context()).Warn().Str("login_id", loginID).Msg("Login not found")
-	mautrix.MNotFound.WithMessage("Login not found").Write(w)
+	mautrix.MNotFound.WithMessage("Login not found").WithKind(mautrix.ErrorKindAbandoned).Write(w)
 	return nil
 }
 

@@ -169,9 +169,33 @@ type RespError struct {
 	ExtraHeader map[string]string
 
 	CanRetry      bool
+	Kind          ErrorKind
 	OAuth         bool
 	InternalError string
 }
+
+// ErrorKind classifies the cause of an error, so that clients and analytics can tell
+// user-caused failures apart from bridge or remote network failures without hardcoding errcodes.
+// It is serialized in the com.beeper.error_kind field.
+type ErrorKind string
+
+const (
+	// ErrorKindUnknown is never sent, it's the value consumers should report for errors with no kind.
+	ErrorKindUnknown ErrorKind = "unknown"
+	// ErrorKindUserInput means the user entered something wrong, like a password, code or phone number.
+	ErrorKindUserInput ErrorKind = "user_input"
+	// ErrorKindUserAccount means the user's account can't be used, e.g. it's ineligible, has no phone number,
+	// requires 2FA, or the user has too many logins.
+	ErrorKindUserAccount ErrorKind = "user_account"
+	// ErrorKindAbandoned means the user timed out or cancelled the process.
+	ErrorKindAbandoned ErrorKind = "abandoned"
+	// ErrorKindRemoteLimit means the remote network rate limited or blocked the request.
+	ErrorKindRemoteLimit ErrorKind = "remote_limit"
+	// ErrorKindUnsupported means the remote network asked for a flow or checkpoint the bridge doesn't handle.
+	ErrorKindUnsupported ErrorKind = "unsupported"
+	// ErrorKindInternal means a bug or crash in the bridge.
+	ErrorKindInternal ErrorKind = "internal"
+)
 
 func (e *RespError) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	err := json.UnmarshalDecode(dec, &e.ExtraData)
@@ -181,6 +205,8 @@ func (e *RespError) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	e.ErrCode, _ = e.ExtraData["errcode"].(string)
 	e.Err, _ = e.ExtraData["error"].(string)
 	e.CanRetry, _ = e.ExtraData["com.beeper.can_retry"].(bool)
+	kind, _ := e.ExtraData["com.beeper.error_kind"].(string)
+	e.Kind = ErrorKind(kind)
 	e.InternalError, _ = e.ExtraData["fi.mau.internal_error"].(string)
 	return nil
 }
@@ -206,6 +232,11 @@ func (e *RespError) MarshalJSONTo(enc *jsontext.Encoder) error {
 		data["com.beeper.can_retry"] = e.CanRetry
 	} else {
 		delete(data, "com.beeper.can_retry")
+	}
+	if e.Kind != "" {
+		data["com.beeper.error_kind"] = e.Kind
+	} else {
+		delete(data, "com.beeper.error_kind")
 	}
 	if e.InternalError != "" {
 		data["fi.mau.internal_error"] = e.InternalError
@@ -244,6 +275,11 @@ func (e RespError) WithStatus(status int) RespError {
 
 func (e RespError) WithCanRetry(canRetry bool) RespError {
 	e.CanRetry = canRetry
+	return e
+}
+
+func (e RespError) WithKind(kind ErrorKind) RespError {
+	e.Kind = kind
 	return e
 }
 

@@ -500,7 +500,7 @@ func RespondWithError(w http.ResponseWriter, err error, message string) {
 	} else if errors.Is(err, bridgev2.ErrNotLoggedIn) {
 		mautrix.MForbidden.WithMessage("Login is not logged in").Write(w)
 	} else {
-		mautrix.MUnknown.WithMessage(message).WithInternalError(err).Write(w)
+		mautrix.MUnknown.WithMessage(message).WithInternalError(err).WithKind(mautrix.ErrorKindInternal).Write(w)
 	}
 }
 

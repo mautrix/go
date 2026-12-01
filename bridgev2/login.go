@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/l10n"
 
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 )
@@ -36,12 +37,14 @@ var ErrLoginCancelled = RespError{
 	ErrCode:    "FI.MAU.BRIDGE.LOGIN_CANCELLED",
 	Err:        "Login process was cancelled",
 	StatusCode: http.StatusGone,
+	Kind:       mautrix.ErrorKindAbandoned,
 }
 
 var ErrLoginTimedOut = RespError{
 	ErrCode:    "FI.MAU.BRIDGE.LOGIN_TIMED_OUT",
 	Err:        "Login process timed out",
 	StatusCode: http.StatusGone,
+	Kind:       mautrix.ErrorKindAbandoned,
 }
 
 var ErrLoginDisconnected = RespError{
