@@ -133,6 +133,40 @@ func (portal *Portal) toggleSpace(ctx context.Context, spaceID id.RoomID, canoni
 	return nil
 }
 
+func (ul *UserLogin) spaceBridgeInfo() *event.BridgeEventContent {
+	return &event.BridgeEventContent{
+		BridgeBot: ul.Bridge.Bot.GetMXID(),
+		Protocol:  ul.Bridge.Network.GetName().AsBridgeInfoSection(),
+		Channel: event.BridgeInfoSection{
+			ID:       "__personal_filtering_space__",
+			Receiver: string(ul.ID),
+		},
+		BeeperRoomTypeV2: "personal_filtering_space",
+	}
+}
+
+func (br *Bridge) resendSpaceBridgeInfo(ctx context.Context) {
+	log := zerolog.Ctx(ctx).With().Str("action", "resend space bridge info").Logger()
+	br.cacheLock.Lock()
+	logins := make([]*UserLogin, 0, len(br.userLoginsByID))
+	for _, login := range br.userLoginsByID {
+		if login.SpaceRoom != "" {
+			logins = append(logins, login)
+		}
+	}
+	br.cacheLock.Unlock()
+	failed := 0
+	for _, login := range logins {
+		_, err := br.Bot.SendState(ctx, login.SpaceRoom, event.StateBridge, "", &event.Content{Parsed: login.spaceBridgeInfo()}, time.Now())
+		if err != nil {
+			failed++
+			log.Err(err).Stringer("space_room_id", login.SpaceRoom).Str("user_login_id", string(login.ID)).Msg("Failed to send bridge info to space")
+		}
+	}
+	br.DB.KV.Set(ctx, database.KeySpaceBridgeInfoSent, "true")
+	log.Info().Int("space_count", len(logins)).Int("failed_count", failed).Msg("Resent bridge info to personal filtering spaces")
+}
+
 func (ul *UserLogin) GetSpaceRoom(ctx context.Context) (id.RoomID, error) {
 	if !ul.Bridge.Config.PersonalFilteringSpaces {
 		return ul.SpaceRoom, nil
@@ -160,18 +194,8 @@ func (ul *UserLogin) GetSpaceRoom(ctx context.Context) (id.RoomID, error) {
 				},
 			},
 		}, {
-			Type: event.StateBridge,
-			Content: event.Content{
-				Parsed: &event.BridgeEventContent{
-					BridgeBot: ul.Bridge.Bot.GetMXID(),
-					Protocol:  netName.AsBridgeInfoSection(),
-					Channel: event.BridgeInfoSection{
-						ID:       "__personal_filtering_space__",
-						Receiver: string(ul.ID),
-					},
-					BeeperRoomTypeV2: "personal_filtering_space",
-				},
-			},
+			Type:    event.StateBridge,
+			Content: event.Content{Parsed: ul.spaceBridgeInfo()},
 		}},
 		CreationContent: map[string]any{
 			"type": event.RoomTypeSpace,

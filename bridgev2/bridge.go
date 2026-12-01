@@ -242,6 +242,9 @@ func (br *Bridge) PostStart(ctx context.Context) {
 		br.ResendBridgeInfo(ctx, doResendBridgeInfo, doResendCapabilities)
 	}
 	br.DB.KV.Set(ctx, database.KeyBridgeInfoVersion, fmt.Sprintf("%d,%d", expectedBridgeInfoVer, expectedCapVer))
+	if br.Config.PersonalFilteringSpaces && (doResendBridgeInfo || br.DB.KV.Get(ctx, database.KeySpaceBridgeInfoSent) != "true") {
+		br.resendSpaceBridgeInfo(ctx)
+	}
 }
 
 func (br *Bridge) GetBeeperStreamPublisher() BeeperStreamPublisher {
