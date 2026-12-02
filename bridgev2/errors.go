@@ -109,6 +109,14 @@ var (
 	ErrInvalidLoginFlowID error = RespError(mautrix.MNotFound.WithMessage("Invalid login flow ID"))
 )
 
+// Common direct media errors
+var (
+	// ErrDirectMediaMessageNotFound can be returned by DirectMediableNetwork.Download when the message referenced by
+	// the media ID isn't in the database. Local bridges can hit this transiently, as the message row is inserted
+	// after the event is sent, so clients may retry on this code while treating other 404s as permanent.
+	ErrDirectMediaMessageNotFound = RespError{ErrCode: "FI.MAU.BRIDGE.MESSAGE_NOT_FOUND", Err: "Message not found", StatusCode: http.StatusNotFound}
+)
+
 // Common start chat errors
 var (
 	// ErrCannotMessageUser can be returned by ResolveIdentifier or CreateChatWithGhost when the remote network
