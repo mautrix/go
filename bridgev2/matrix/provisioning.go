@@ -706,22 +706,25 @@ func (prov *ProvisioningAPI) handleViewingChat(w http.ResponseWriter, r *http.Re
 		exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
 		return
 	}
+	msg := &bridgev2.MatrixViewingChat{}
+	if viewing {
+		msg.Portal = portal
+	}
+	err = api.HandleMatrixViewingChat(r.Context(), msg)
+	if err != nil {
+		RespondWithError(w, err, "Internal error handling viewing chat")
+		return
+	}
 	if vc.timer != nil {
 		vc.timer.Stop()
 	}
-	vc.portal, vc.timer = nil, nil
+	vc.portal, vc.timer = msg.Portal, nil
 	if viewing {
-		vc.portal = portal
 		var timer *time.Timer
 		timer = time.AfterFunc(viewingChatTimeout, func() {
 			prov.expireViewingChat(login, vc, timer)
 		})
 		vc.timer = timer
-	}
-	err = api.HandleMatrixViewingChat(r.Context(), &bridgev2.MatrixViewingChat{Portal: vc.portal})
-	if err != nil {
-		RespondWithError(w, err, "Internal error handling viewing chat")
-		return
 	}
 	exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
 }
