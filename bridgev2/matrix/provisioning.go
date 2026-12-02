@@ -46,10 +46,17 @@ type matrixAuthCacheEntry struct {
 	UserID  id.UserID
 }
 
+type viewingChatDevice struct {
+	portal   *bridgev2.Portal
+	openedAt time.Time
+	timer    *time.Timer
+}
+
 type viewingChat struct {
-	lock   sync.Mutex
-	portal *bridgev2.Portal
-	timer  *time.Timer
+	lock    sync.Mutex
+	removed bool
+	current *bridgev2.Portal
+	devices map[id.DeviceID]*viewingChatDevice
 }
 
 const viewingChatTimeout = 1 * time.Minute
@@ -693,58 +700,126 @@ func (prov *ProvisioningAPI) handleViewingChat(w http.ResponseWriter, r *http.Re
 		mautrix.MUnrecognized.WithMessage("This bridge does not support viewing chats").Write(w)
 		return
 	}
-	prov.viewingChatsLock.Lock()
-	vc, ok := prov.viewingChats[login.ID]
-	if !ok {
-		vc = &viewingChat{}
-		prov.viewingChats[login.ID] = vc
-	}
-	prov.viewingChatsLock.Unlock()
-	vc.lock.Lock()
-	defer vc.lock.Unlock()
-	if !viewing && (vc.portal == nil || vc.portal.PortalKey != portal.PortalKey) {
+	deviceID := id.DeviceID(r.URL.Query().Get("device_id"))
+	vc := prov.lockViewingChat(login.ID)
+	defer prov.unlockViewingChat(login.ID, vc)
+	device := vc.devices[deviceID]
+	isSamePortal := device != nil && device.portal.PortalKey == portal.PortalKey
+	var next *viewingChatDevice
+	if viewing {
+		next = &viewingChatDevice{portal: portal, openedAt: time.Now()}
+		if isSamePortal {
+			next.openedAt = device.openedAt
+		}
+	} else if !isSamePortal {
 		exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
 		return
 	}
-	msg := &bridgev2.MatrixViewingChat{}
-	if viewing {
-		msg.Portal = portal
-	}
-	err = api.HandleMatrixViewingChat(r.Context(), msg)
+	err = prov.setViewingChatDevice(r.Context(), login, api, vc, deviceID, next)
 	if err != nil {
 		RespondWithError(w, err, "Internal error handling viewing chat")
 		return
 	}
-	if vc.timer != nil {
-		vc.timer.Stop()
-	}
-	vc.portal, vc.timer = msg.Portal, nil
-	if viewing {
-		var timer *time.Timer
-		timer = time.AfterFunc(viewingChatTimeout, func() {
-			prov.expireViewingChat(login, vc, timer)
-		})
-		vc.timer = timer
-	}
 	exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
 }
 
-func (prov *ProvisioningAPI) expireViewingChat(login *bridgev2.UserLogin, vc *viewingChat, timer *time.Timer) {
-	vc.lock.Lock()
-	defer vc.lock.Unlock()
-	if vc.timer != timer {
+func (prov *ProvisioningAPI) lockViewingChat(loginID networkid.UserLoginID) *viewingChat {
+	for {
+		prov.viewingChatsLock.Lock()
+		vc, ok := prov.viewingChats[loginID]
+		if !ok {
+			vc = &viewingChat{devices: make(map[id.DeviceID]*viewingChatDevice)}
+			prov.viewingChats[loginID] = vc
+		}
+		prov.viewingChatsLock.Unlock()
+		vc.lock.Lock()
+		if !vc.removed {
+			return vc
+		}
+		vc.lock.Unlock()
+	}
+}
+
+func (prov *ProvisioningAPI) unlockViewingChat(loginID networkid.UserLoginID, vc *viewingChat) {
+	if len(vc.devices) == 0 && vc.current == nil {
+		vc.removed = true
+		prov.viewingChatsLock.Lock()
+		if prov.viewingChats[loginID] == vc {
+			delete(prov.viewingChats, loginID)
+		}
+		prov.viewingChatsLock.Unlock()
+	}
+	vc.lock.Unlock()
+}
+
+func (prov *ProvisioningAPI) setViewingChatDevice(
+	ctx context.Context,
+	login *bridgev2.UserLogin,
+	api bridgev2.ChatViewingNetworkAPI,
+	vc *viewingChat,
+	deviceID id.DeviceID,
+	next *viewingChatDevice,
+) error {
+	prev := vc.devices[deviceID]
+	if next != nil {
+		vc.devices[deviceID] = next
+	} else {
+		delete(vc.devices, deviceID)
+	}
+	var winner *viewingChatDevice
+	for _, device := range vc.devices {
+		if winner == nil || device.openedAt.After(winner.openedAt) {
+			winner = device
+		}
+	}
+	var portal *bridgev2.Portal
+	if winner != nil {
+		portal = winner.portal
+	}
+	if portal != vc.current || (winner != nil && winner == next) {
+		err := api.HandleMatrixViewingChat(ctx, &bridgev2.MatrixViewingChat{Portal: portal})
+		if err != nil {
+			if prev != nil {
+				vc.devices[deviceID] = prev
+			} else {
+				delete(vc.devices, deviceID)
+			}
+			return err
+		}
+		vc.current = portal
+	}
+	if prev != nil {
+		prev.timer.Stop()
+	}
+	if next != nil {
+		next.timer = time.AfterFunc(viewingChatTimeout, func() {
+			prov.expireViewingChatDevice(login, deviceID, next)
+		})
+	}
+	return nil
+}
+
+func (prov *ProvisioningAPI) expireViewingChatDevice(login *bridgev2.UserLogin, deviceID id.DeviceID, expired *viewingChatDevice) {
+	vc := prov.lockViewingChat(login.ID)
+	defer prov.unlockViewingChat(login.ID, vc)
+	if vc.devices[deviceID] != expired {
 		return
 	}
-	portalKey := vc.portal.PortalKey
-	vc.portal, vc.timer = nil, nil
 	api, ok := login.Client.(bridgev2.ChatViewingNetworkAPI)
 	if !ok || !login.Client.IsLoggedIn() {
+		delete(vc.devices, deviceID)
+		vc.current = nil
 		return
 	}
-	login.Log.Debug().Object("portal_key", portalKey).Msg("Viewing chat timed out")
-	err := api.HandleMatrixViewingChat(login.Log.WithContext(prov.br.Bridge.BackgroundCtx), &bridgev2.MatrixViewingChat{})
+	login.Log.Debug().
+		Object("portal_key", expired.portal.PortalKey).
+		Stringer("device_id", deviceID).
+		Msg("Viewing chat timed out")
+	err := prov.setViewingChatDevice(login.Log.WithContext(prov.br.Bridge.BackgroundCtx), login, api, vc, deviceID, nil)
 	if err != nil {
 		login.Log.Err(err).Msg("Failed to clear viewing chat after timeout")
+		delete(vc.devices, deviceID)
+		vc.current = nil
 	}
 }
 
