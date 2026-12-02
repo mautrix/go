@@ -2794,7 +2794,7 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		if ok {
 			bundle = bundleProvider.GetBundledBackfillData()
 		}
-		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle, true)
+		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle, evtType == RemoteEventChatResync)
 		if err != nil {
 			log.Err(err).Msg("Failed to create portal to handle event")
 			return EventHandlingResultFailed.WithError(err)
