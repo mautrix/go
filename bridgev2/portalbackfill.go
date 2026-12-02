@@ -117,6 +117,19 @@ func (portal *Portal) isPastUnreadThreshold(messages []*BackfillMessage) bool {
 	return unreadThreshold > 0 && time.Since(messages[len(messages)-1].Timestamp) > unreadThreshold
 }
 
+func (portal *Portal) isLastMessagePastUnreadThreshold(ctx context.Context) bool {
+	unreadThreshold := time.Duration(portal.Bridge.Config.Backfill.UnreadHoursThreshold) * time.Hour
+	if unreadThreshold <= 0 {
+		return false
+	}
+	lastMessage, err := portal.Bridge.DB.Message.GetLastNonFakePartAtOrBeforeTime(ctx, portal.PortalKey, time.Now().Add(10*time.Second))
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to get last message to check unread threshold")
+		return false
+	}
+	return lastMessage != nil && time.Since(lastMessage.Timestamp) > unreadThreshold
+}
+
 func (portal *Portal) markBackfillReadUpTo(ctx context.Context, source *UserLogin, resp *FetchMessagesResponse) {
 	if resp.MarkRead || resp.ReadUpTo.IsZero() || resp.ReadUpTo.Before(resp.Messages[0].Timestamp) ||
 		portal.isPastUnreadThreshold(resp.Messages) {

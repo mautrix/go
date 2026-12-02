@@ -6007,13 +6007,15 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 		}
 	}
 	portal.addToUserSpaces(ctx)
+	markDone := info.UserLocal != nil && info.UserLocal.DoneOnCreate
 	if info.CanBackfill &&
 		portal.Bridge.Config.Backfill.Enabled &&
 		portal.RoomType != database.RoomTypeSpace &&
 		!portal.Bridge.Background {
 		portal.doForwardBackfill(ctx, source, nil, backfillBundle)
+		markDone = markDone || portal.isLastMessagePastUnreadThreshold(ctx)
 	}
-	if info.UserLocal != nil && info.UserLocal.DoneOnCreate {
+	if markDone {
 		if dp, ok := source.User.DoublePuppet(ctx).(MarkAsDoneMatrixAPI); ok {
 			if err = dp.MarkAsDone(ctx, portal.MXID); err != nil {
 				log.Err(err).Msg("Failed to mark room as done after creation")
