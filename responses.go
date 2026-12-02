@@ -365,7 +365,8 @@ func (st SyncTimeline) IsZero() bool {
 
 // RespSync is the JSON response for https://spec.matrix.org/v1.2/client-server-api/#get_matrixclientv3sync
 type RespSync struct {
-	NextBatch string `json:"next_batch"`
+	NextBatch      string `json:"next_batch"`
+	BeeperBackfill bool   `json:"com.beeper.backfill,omitzero"`
 
 	AccountData SyncEventsList `json:"account_data,omitzero"`
 	Presence    SyncEventsList `json:"presence,omitzero"`
