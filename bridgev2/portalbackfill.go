@@ -25,18 +25,18 @@ import (
 	"maunium.net/go/mautrix/id"
 )
 
-func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) {
+func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) bool {
 	log := zerolog.Ctx(ctx).With().Str("action", "forward backfill").Logger()
 	if !portal.forwardBackfillLock.TryLock() {
 		log.Warn().Msg("Another forward backfill is already running")
-		return
+		return false
 	}
 	defer portal.forwardBackfillLock.Unlock()
 	ctx = log.WithContext(ctx)
 	api, ok := source.Client.(BackfillingNetworkAPI)
 	if !ok {
 		log.Debug().Msg("Network API does not support backfilling")
-		return
+		return false
 	}
 	var limit int
 	var latestMessageID string
@@ -47,13 +47,13 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 		limit = portal.Bridge.Config.Backfill.MaxInitialMessages
 	}
 	if limit <= 0 {
-		return
+		return false
 	}
 	portal.backfillLock.Lock()
 	defer portal.backfillLock.Unlock()
 	if portal.backgroundCtx.Err() != nil {
 		log.Debug().Msg("Portal was deleted, not backfilling")
-		return
+		return false
 	}
 	log.Info().Str("latest_message_id", latestMessageID).Msg("Fetching messages for forward backfill")
 	resp, err := api.FetchMessages(ctx, FetchMessagesParams{
@@ -66,16 +66,16 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 	})
 	if err != nil {
 		log.Err(err).Msg("Failed to fetch messages for forward backfill")
-		return
+		return false
 	} else if resp == nil {
 		log.Debug().Msg("Didn't get backfill response")
-		return
+		return false
 	} else if len(resp.Messages) == 0 {
 		log.Debug().Msg("No messages to backfill")
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
 		}
-		return
+		return false
 	}
 	log.Debug().
 		Int("message_count", len(resp.Messages)).
@@ -102,32 +102,20 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
 		}
-		return
+		return false
 	}
 	err = portal.sendBackfill(ctx, source, resp.Messages, true, resp.MarkRead, false, resp.CompleteCallback)
 	if err != nil {
 		log.Err(err).Msg("Failed to send forward backfill")
-	} else {
-		portal.markBackfillReadUpTo(ctx, source, resp)
+		return false
 	}
+	portal.markBackfillReadUpTo(ctx, source, resp)
+	return portal.isPastUnreadThreshold(resp.Messages)
 }
 
 func (portal *Portal) isPastUnreadThreshold(messages []*BackfillMessage) bool {
 	unreadThreshold := time.Duration(portal.Bridge.Config.Backfill.UnreadHoursThreshold) * time.Hour
 	return unreadThreshold > 0 && time.Since(messages[len(messages)-1].Timestamp) > unreadThreshold
-}
-
-func (portal *Portal) isLastMessagePastUnreadThreshold(ctx context.Context) bool {
-	unreadThreshold := time.Duration(portal.Bridge.Config.Backfill.UnreadHoursThreshold) * time.Hour
-	if unreadThreshold <= 0 {
-		return false
-	}
-	lastMessage, err := portal.Bridge.DB.Message.GetLastNonFakePartAtOrBeforeTime(ctx, portal.PortalKey, time.Now().Add(10*time.Second))
-	if err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to get last message to check unread threshold")
-		return false
-	}
-	return lastMessage != nil && time.Since(lastMessage.Timestamp) > unreadThreshold
 }
 
 func (portal *Portal) markBackfillReadUpTo(ctx context.Context, source *UserLogin, resp *FetchMessagesResponse) {
