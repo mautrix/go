@@ -25,7 +25,7 @@ const BackfillQueueErrorBackoff = 1 * time.Minute
 const BackfillQueueMaxEmptyBackoff = 10 * time.Minute
 
 func (br *Bridge) WakeupBackfillQueue(manualTask ...*ManualBackfill) {
-	if !br.Config.Backfill.Queue.AnyEnabled() || br.IsStopping() {
+	if !br.Config.Backfill.Enabled || !br.Config.Backfill.Queue.AnyEnabled() || br.IsStopping() {
 		for _, task := range manualTask {
 			if task.DoneCallback != nil {
 				task.DoneCallback(errBackfillQueueStopped)

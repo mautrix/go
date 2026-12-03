@@ -4486,7 +4486,7 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 }
 
 func (portal *Portal) HandleRemoteBackfill(ctx context.Context, source *UserLogin, backfill RemoteBackfill) EventHandlingResult {
-	if !portal.Bridge.Config.Backfill.Queue.AnyEnabled() {
+	if !portal.Bridge.Config.Backfill.Enabled || !portal.Bridge.Config.Backfill.Queue.AnyEnabled() {
 		zerolog.Ctx(ctx).Debug().Msg("Ignoring async backfill event because backfill queue is disabled")
 		return EventHandlingResultIgnored
 	}
