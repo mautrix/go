@@ -702,7 +702,7 @@ func (prov *ProvisioningAPI) handleViewingChat(w http.ResponseWriter, r *http.Re
 		return
 	}
 	deviceID := id.DeviceID(r.URL.Query().Get("device_id"))
-	if viewing {
+	if viewing && deviceID != "" {
 		prov.clearViewingChatOnOtherLogins(r.Context(), prov.GetUser(r), login.ID, deviceID)
 	}
 	vc := prov.lockViewingChat(login.ID)
