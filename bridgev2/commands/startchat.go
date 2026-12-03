@@ -181,20 +181,22 @@ func fnCreateGroup(ce *Event) {
 		Disappear:    getState[*event.BeeperDisappearingTimer](ce.Ctx, ce.RoomID, event.StateBeeperDisappearingTimer, stateProvider),
 		RoomID:       ce.RoomID,
 	}
+	hasNetworkAPIWithUserID := true
 	for userID, member := range members {
 		if userID == ce.User.MXID || userID == ce.Bot.GetMXID() || !member.Membership.IsInviteOrJoin() {
 			continue
 		}
 		if parsedUserID, ok := ce.Bridge.Matrix.ParseGhostMXID(userID); ok {
 			params.Participants = append(params.Participants, parsedUserID)
-		} else if !ce.Bridge.Config.SplitPortals {
+		} else if !ce.Bridge.Config.SplitPortals && hasNetworkAPIWithUserID {
 			if user, err := ce.Bridge.GetExistingUserByMXID(ce.Ctx, userID); err != nil {
 				ce.Log.Err(err).Stringer("user_id", userID).Msg("Failed to get user for room member")
 			} else if user != nil {
 				for _, login := range user.GetUserLogins() {
 					nui, ok := login.Client.(bridgev2.NetworkAPIWithUserID)
 					if !ok {
-						continue
+						hasNetworkAPIWithUserID = false
+						break
 					}
 					loginUserID := nui.GetUserID()
 					if loginUserID != "" && nui.IsLoggedIn() {
@@ -203,6 +205,9 @@ func fnCreateGroup(ce *Event) {
 				}
 			}
 		}
+	}
+	if !hasNetworkAPIWithUserID {
+		ce.Log.Warn().Msg("Network connector doesn't support adding other logged-in users to newly created groups. Some Matrix users were not considered as initial members.")
 	}
 
 	if len(caps.Provisioning.GroupCreation) == 0 {

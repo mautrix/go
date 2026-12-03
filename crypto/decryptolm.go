@@ -10,7 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -20,7 +20,6 @@ import (
 	"go.mau.fi/util/exerrors"
 
 	"maunium.net/go/mautrix"
-	"maunium.net/go/mautrix/crypto/goolm/account"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 )
@@ -59,13 +58,10 @@ type DecryptedOlmEvent struct {
 	SenderDevice *id.Device   `json:"-"`
 
 	Sender           id.UserID           `json:"sender"`
-	SenderDeviceKeys *mautrix.DeviceKeys `json:"sender_device_keys,omitempty"`
+	SenderDeviceKeys *mautrix.DeviceKeys `json:"sender_device_keys,omitzero"`
 	Keys             OlmEventKeys        `json:"keys"`
 	Recipient        id.UserID           `json:"recipient"`
 	RecipientKeys    OlmEventKeys        `json:"recipient_keys"`
-
-	// Deprecated: not a real field, do not use
-	SenderDeviceID id.DeviceID `json:"sender_device"`
 
 	Type    event.Type    `json:"type"`
 	Content event.Content `json:"content"`
@@ -238,7 +234,6 @@ func (mach *OlmMachine) tryDecryptOlmCiphertext(ctx context.Context, sender id.U
 		return nil, ErrDecryptionFailedForNormalMessage
 	}
 
-	accountBackup, _ := mach.account.Internal.Pickle([]byte("tmp"))
 	log.Trace().Msg("Trying to create inbound session")
 	endTimeTrace = mach.timeTrace(ctx, "creating inbound olm session", time.Second)
 	session, err := mach.account.NewInboundSessionFrom(senderKey, ciphertext)
@@ -259,19 +254,6 @@ func (mach *OlmMachine) tryDecryptOlmCiphertext(ctx context.Context, sender id.U
 	plaintext, err = session.Decrypt(ciphertext, olmType)
 	endTimeTrace()
 	if err != nil {
-		log.Debug().
-			Hex("ciphertext_hash", ciphertextHash[:]).
-			Hex("ciphertext_hash_repeat", new(exerrors.Must(olmMessageHash(ciphertext)))[:]).
-			Str("ciphertext", ciphertext).
-			Str("olm_session_description", session.Describe()).
-			Msg("DEBUG: Failed to decrypt prekey olm message with newly created session")
-		err2 := mach.goolmRetryHack(ctx, senderKey, ciphertext, accountBackup)
-		if err2 != nil {
-			log.Debug().Err(err2).Msg("Goolm confirmed decryption failure")
-		} else {
-			log.Warn().Msg("Goolm decryption was successful after libolm failure?")
-		}
-
 		unwedge = true
 		return nil, fmt.Errorf("failed to decrypt olm event with session created from prekey message: %w", err)
 	}
@@ -292,23 +274,6 @@ func (mach *OlmMachine) tryDecryptOlmCiphertext(ctx context.Context, sender id.U
 	}
 	endTimeTrace()
 	return plaintext, nil
-}
-
-func (mach *OlmMachine) goolmRetryHack(ctx context.Context, senderKey id.SenderKey, ciphertext string, accountBackup []byte) error {
-	acc, err := account.AccountFromPickled(accountBackup, []byte("tmp"))
-	if err != nil {
-		return fmt.Errorf("failed to unpickle olm account: %w", err)
-	}
-	sess, err := acc.NewInboundSessionFrom(&senderKey, ciphertext)
-	if err != nil {
-		return fmt.Errorf("failed to create inbound session: %w", err)
-	}
-	_, err = sess.Decrypt(ciphertext, id.OlmMsgTypePreKey)
-	if err != nil {
-		// This is the expected result if libolm failed
-		return fmt.Errorf("failed to decrypt with new session: %w", err)
-	}
-	return nil
 }
 
 const MaxOlmSessionsPerDevice = 5

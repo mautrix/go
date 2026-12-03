@@ -10,7 +10,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +22,6 @@ import (
 	"github.com/rs/xid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
-	"go.mau.fi/util/exhttp"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
@@ -32,12 +32,12 @@ var _ http.RoundTripper = (*ProvLogin)(nil)
 const maxClientHTTPResponseSize = 10 * 1024 * 1024
 
 func decodeGzippedClientHTTPResponse(body io.Reader, resp *bridgev2.LoginClientHTTPResponse) error {
-	decoder := json.NewDecoder(body)
-	err := decoder.Decode(resp)
+	decoder := jsontext.NewDecoder(body)
+	err := json.UnmarshalDecode(decoder, resp)
 	if err != nil {
 		return err
 	}
-	gzipBody, err := gzip.NewReader(io.MultiReader(decoder.Buffered(), body))
+	gzipBody, err := gzip.NewReader(io.MultiReader(bytes.NewReader(decoder.UnreadBuffer()), body))
 	if err != nil {
 		return err
 	}
@@ -52,15 +52,10 @@ func decodeGzippedClientHTTPResponse(body io.Reader, resp *bridgev2.LoginClientH
 
 func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.Request) {
 	log := zerolog.Ctx(r.Context())
-	loginID := r.PathValue("loginProcessID")
 	txnID := r.PathValue("txnID")
 	reqID := r.PathValue("reqID")
-	prov.loginsLock.RLock()
-	login, ok := prov.logins[loginID]
-	prov.loginsLock.RUnlock()
-	if !ok || login.UserMXID != prov.GetUser(r).MXID {
-		log.Warn().Str("login_id", loginID).Msg("Login not found")
-		mautrix.MNotFound.WithMessage("Login not found").Write(w)
+	login := prov.getLogin(w, r, true)
+	if login == nil {
 		return
 	}
 	// Bypass the size limit set in auth middleware, because the client HTTP response may be large.
@@ -70,7 +65,7 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 	if r.Header.Get("Content-Type") == bridgev2.ClientHTTPResponseGzipContentType {
 		err = decodeGzippedClientHTTPResponse(body, &resp)
 	} else {
-		err = json.NewDecoder(body).Decode(&resp)
+		err = json.UnmarshalRead(body, &resp)
 	}
 	if err != nil {
 		log.Err(err).Msg("Failed to decode request body")
@@ -82,9 +77,12 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 	}
 	var currentStep *bridgev2.LoginStep
 	var stepWaitChan chan struct{}
+	var stepResult *stepExecutionResult
 	err = login.step.WithLock(func(sm *stepManager) error {
 		if sm.err != nil {
 			return sm.err
+		} else if reqID == sm.cancelledHTTP {
+			return bridgev2.ErrLoginStepCancelled
 		}
 		currentStep = sm.next
 		if sm.prev != nil && sm.prev.TxnID == txnID && sm.prev.StepID == reqID && sm.prev.Type == bridgev2.LoginStepTypeClientHTTP {
@@ -117,14 +115,15 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 				Msg("Client HTTP response was already submitted, ignoring new data")
 		}
 		stepWaitChan = sm.wait
+		stepResult = sm.stepResult
 		return nil
 	})
 	if errors.Is(err, errReturnCurrentStep) {
-		exhttp.WriteJSONResponse(w, http.StatusOK, &RespSubmitLogin{LoginID: login.ID, LoginStep: currentStep})
+		writeLoginStep(w, r, login.ID, currentStep)
 		return
 	} else if err != nil {
 		log.Err(err).Msg("Client HTTP step rejected in pre-validation")
-		RespondWithError(w, err, "Internal error in login step validation")
+		respondWithLoginError(w, err, "Internal error in login step validation")
 		return
 	}
 	select {
@@ -134,23 +133,29 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 		w.WriteHeader(499)
 		return
 	}
-	nextStep, err := login.step.GetNext()
+	var nextStep *bridgev2.LoginStep
+	login.step.WithNonErroringLock(func(sm *stepManager) {
+		nextStep, err = sm.next, sm.err
+		if err == nil && stepResult != nil && errors.Is(stepResult.err, bridgev2.ErrLoginStepCancelled) {
+			err = bridgev2.ErrLoginStepCancelled
+		}
+	})
 	// Check the actual error before checking if the context expired, because if there was an
 	// error, then we already deleted the login session, which canceled the context.
 	if err != nil {
 		log.Err(err).Str("req_id", reqID).Msg("Client HTTP step failed")
-		RespondWithError(w, err, "Internal error in login step")
+		respondWithLoginError(w, err, "Internal error in login step")
 	} else if login.Ctx.Err() != nil && nextStep != nil && nextStep.Type != bridgev2.LoginStepTypeComplete {
 		if errors.Is(login.Ctx.Err(), context.DeadlineExceeded) {
-			ErrLoginTimedOut.Write(w)
+			bridgev2.ErrLoginTimedOut.Write(w)
 		} else {
-			ErrLoginCancelled.Write(w)
+			bridgev2.ErrLoginCancelled.Write(w)
 		}
 	} else {
 		log.Debug().
 			Object("next_step", nextStep).
 			Msg("Returning next login step from client HTTP response")
-		exhttp.WriteJSONResponse(w, http.StatusOK, &RespSubmitLogin{LoginID: login.ID, LoginStep: nextStep})
+		writeLoginStep(w, r, login.ID, nextStep)
 	}
 }
 
@@ -197,6 +202,8 @@ func (p *ProvLogin) RoundTrip(req *http.Request) (*http.Response, error) {
 	err := p.step.WithLock(func(sm *stepManager) error {
 		if sm.err != nil {
 			return fmt.Errorf("login is errored: %w", sm.err)
+		} else if errors.Is(context.Cause(req.Context()), bridgev2.ErrLoginStepCancelled) {
+			return bridgev2.ErrLoginStepCancelled
 		}
 		if !sm.started {
 			return fmt.Errorf("illegal client HTTP request: no ongoing step")
@@ -260,6 +267,9 @@ func (p *ProvLogin) RoundTrip(req *http.Request) (*http.Response, error) {
 		log.Warn().Msg("Login context cancelled during client HTTP request")
 		return nil, fmt.Errorf("login context cancelled during client HTTP request: %w", p.Ctx.Err())
 	case <-req.Context().Done():
+		if errors.Is(context.Cause(req.Context()), bridgev2.ErrLoginStepCancelled) {
+			return nil, bridgev2.ErrLoginStepCancelled
+		}
 		log.Warn().Err(req.Context().Err()).Msg("Client HTTP request canceled")
 		p.CancelCtx()
 		return nil, req.Context().Err()
@@ -274,7 +284,9 @@ func (p *ProvLogin) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, fmt.Errorf("invalid client WebSocket upgrade response")
 		}
 		if _, err = stream.waitConn(req.Context()); err != nil {
-			if req.Context().Err() != nil {
+			if errors.Is(context.Cause(req.Context()), bridgev2.ErrLoginStepCancelled) {
+				return nil, bridgev2.ErrLoginStepCancelled
+			} else if req.Context().Err() != nil {
 				p.CancelCtx()
 			}
 			return nil, err

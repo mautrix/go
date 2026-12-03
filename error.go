@@ -7,7 +7,8 @@
 package mautrix
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -167,19 +168,45 @@ type RespError struct {
 	StatusCode  int
 	ExtraHeader map[string]string
 
-	CanRetry      bool
-	OAuth         bool
-	InternalError string
+	CanRetry       bool
+	LoginErrorKind LoginErrorKind
+	OAuth          bool
+	InternalError  string
 }
 
-func (e *RespError) UnmarshalJSON(data []byte) error {
-	err := json.Unmarshal(data, &e.ExtraData)
+// LoginErrorKind classifies the cause of a bridge login failure, so that clients and analytics can tell
+// user-caused failures apart from bridge or remote network failures without hardcoding errcodes.
+// It is serialized in the com.beeper.login_error_kind field.
+type LoginErrorKind string
+
+const (
+	// LoginErrorKindUnknown is never sent, it's the value consumers should report for errors with no kind.
+	LoginErrorKindUnknown LoginErrorKind = "unknown"
+	// LoginErrorKindUserInput means the user entered something wrong, like a password, code or phone number.
+	LoginErrorKindUserInput LoginErrorKind = "user_input"
+	// LoginErrorKindUserAccount means the user's account can't be used, e.g. it's ineligible, has no phone number,
+	// requires 2FA, or the user has too many logins.
+	LoginErrorKindUserAccount LoginErrorKind = "user_account"
+	// LoginErrorKindAbandoned means the user timed out or cancelled the process.
+	LoginErrorKindAbandoned LoginErrorKind = "abandoned"
+	// LoginErrorKindRemoteLimit means the remote network rate limited or blocked the request.
+	LoginErrorKindRemoteLimit LoginErrorKind = "remote_limit"
+	// LoginErrorKindUnsupported means the remote network asked for a flow or checkpoint the bridge doesn't handle.
+	LoginErrorKindUnsupported LoginErrorKind = "unsupported"
+	// LoginErrorKindInternal means a bug or crash in the bridge.
+	LoginErrorKindInternal LoginErrorKind = "internal"
+)
+
+func (e *RespError) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	err := json.UnmarshalDecode(dec, &e.ExtraData)
 	if err != nil {
 		return err
 	}
 	e.ErrCode, _ = e.ExtraData["errcode"].(string)
 	e.Err, _ = e.ExtraData["error"].(string)
 	e.CanRetry, _ = e.ExtraData["com.beeper.can_retry"].(bool)
+	kind, _ := e.ExtraData["com.beeper.login_error_kind"].(string)
+	e.LoginErrorKind = LoginErrorKind(kind)
 	e.InternalError, _ = e.ExtraData["fi.mau.internal_error"].(string)
 	return nil
 }
@@ -192,7 +219,7 @@ func (e *RespError) mutateOAuthError() {
 	}
 }
 
-func (e *RespError) MarshalJSON() ([]byte, error) {
+func (e *RespError) MarshalJSONTo(enc *jsontext.Encoder) error {
 	data := exmaps.NonNilClone(e.ExtraData)
 	if e.OAuth {
 		data["error"] = e.ErrCode
@@ -206,12 +233,17 @@ func (e *RespError) MarshalJSON() ([]byte, error) {
 	} else {
 		delete(data, "com.beeper.can_retry")
 	}
+	if e.LoginErrorKind != "" {
+		data["com.beeper.login_error_kind"] = e.LoginErrorKind
+	} else {
+		delete(data, "com.beeper.login_error_kind")
+	}
 	if e.InternalError != "" {
 		data["fi.mau.internal_error"] = e.InternalError
 	} else {
 		delete(data, "fi.mau.internal_error")
 	}
-	return json.Marshal(data)
+	return json.MarshalEncode(enc, data)
 }
 
 func (e RespError) Write(w http.ResponseWriter) {
@@ -243,6 +275,11 @@ func (e RespError) WithStatus(status int) RespError {
 
 func (e RespError) WithCanRetry(canRetry bool) RespError {
 	e.CanRetry = canRetry
+	return e
+}
+
+func (e RespError) WithLoginErrorKind(kind LoginErrorKind) RespError {
+	e.LoginErrorKind = kind
 	return e
 }
 
