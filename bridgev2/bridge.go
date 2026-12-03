@@ -57,9 +57,12 @@ type Bridge struct {
 	ExternallyManagedDB bool
 	stopping            atomic.Bool
 
-	wakeupBackfillQueue chan struct{}
-	stopBackfillQueue   *exsync.Event
-	manualBackfills     chan *ManualBackfill
+	wakeupBackfillQueue       chan struct{}
+	stopBackfillQueue         *exsync.Event
+	manualBackfills           []*ManualBackfill
+	manualBackfillsLock       sync.Mutex
+	backfillQueueRunning      bool
+	manualBackfillLoopRunning bool
 
 	BackgroundCtx       context.Context
 	cancelBackgroundCtx context.CancelFunc
@@ -90,7 +93,6 @@ func NewBridge(
 		ghostsByID:     make(map[networkid.UserID]*Ghost),
 
 		wakeupBackfillQueue: make(chan struct{}),
-		manualBackfills:     make(chan *ManualBackfill, 64),
 		stopBackfillQueue:   exsync.NewEvent(),
 	}
 	if br.Config == nil {

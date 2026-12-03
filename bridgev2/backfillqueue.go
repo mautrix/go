@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -25,7 +26,9 @@ const BackfillQueueErrorBackoff = 1 * time.Minute
 const BackfillQueueMaxEmptyBackoff = 10 * time.Minute
 
 func (br *Bridge) WakeupBackfillQueue(manualTask ...*ManualBackfill) {
+	br.manualBackfillsLock.Lock()
 	if br.IsStopping() {
+		br.manualBackfillsLock.Unlock()
 		for _, task := range manualTask {
 			if task.DoneCallback != nil {
 				task.DoneCallback(errBackfillQueueStopped)
@@ -33,14 +36,14 @@ func (br *Bridge) WakeupBackfillQueue(manualTask ...*ManualBackfill) {
 		}
 		return
 	}
-	if !br.Config.Backfill.Queue.Enabled {
-		for _, task := range manualTask {
-			go task.addLogAndDo(task.Portal.Log.WithContext(br.BackgroundCtx))
-		}
-		return
+	br.manualBackfills = append(br.manualBackfills, manualTask...)
+	startLoop := len(br.manualBackfills) > 0 && !br.backfillQueueRunning && !br.manualBackfillLoopRunning
+	if startLoop {
+		br.manualBackfillLoopRunning = true
 	}
-	for _, task := range manualTask {
-		br.manualBackfills <- task
+	br.manualBackfillsLock.Unlock()
+	if startLoop {
+		go br.runManualBackfills()
 	}
 	select {
 	case br.wakeupBackfillQueue <- struct{}{}:
@@ -61,15 +64,53 @@ type ManualBackfill struct {
 
 var errBackfillQueueStopped = errors.New("backfill queue stopped")
 
-func (br *Bridge) flushManualBackfillQueue() {
+func (br *Bridge) unlockedPopManualBackfill() *ManualBackfill {
+	if len(br.manualBackfills) == 0 {
+		return nil
+	}
+	idx := max(slices.IndexFunc(br.manualBackfills, func(mt *ManualBackfill) bool {
+		return mt.DoneCallback != nil
+	}), 0)
+	task := br.manualBackfills[idx]
+	br.manualBackfills = slices.Delete(br.manualBackfills, idx, idx+1)
+	return task
+}
+
+func (br *Bridge) popManualBackfill() *ManualBackfill {
+	br.manualBackfillsLock.Lock()
+	defer br.manualBackfillsLock.Unlock()
+	return br.unlockedPopManualBackfill()
+}
+
+func (br *Bridge) runManualBackfills() {
 	for {
-		select {
-		case manualTask := <-br.manualBackfills:
-			if manualTask.DoneCallback != nil {
-				manualTask.DoneCallback(errBackfillQueueStopped)
+		br.manualBackfillsLock.Lock()
+		var task *ManualBackfill
+		if !br.IsStopping() && !br.backfillQueueRunning {
+			task = br.unlockedPopManualBackfill()
+		}
+		if task == nil {
+			br.manualBackfillLoopRunning = false
+		}
+		br.manualBackfillsLock.Unlock()
+		if task == nil {
+			if br.IsStopping() {
+				br.flushManualBackfillQueue()
 			}
-		default:
 			return
+		}
+		task.addLogAndDo(task.Portal.Log.WithContext(br.BackgroundCtx))
+	}
+}
+
+func (br *Bridge) flushManualBackfillQueue() {
+	br.manualBackfillsLock.Lock()
+	tasks := br.manualBackfills
+	br.manualBackfills = nil
+	br.manualBackfillsLock.Unlock()
+	for _, task := range tasks {
+		if task.DoneCallback != nil {
+			task.DoneCallback(errBackfillQueueStopped)
 		}
 	}
 }
@@ -91,10 +132,16 @@ func (br *Bridge) RunBackfillQueue() {
 	}()
 	batchDelay := time.Duration(br.Config.Backfill.Queue.BatchDelay) * time.Second
 	log.Info().Stringer("batch_delay", batchDelay).Msg("Backfill queue starting")
+	br.manualBackfillsLock.Lock()
+	br.backfillQueueRunning = true
+	br.manualBackfillsLock.Unlock()
 	noTasksFoundCount := 0
 	for {
 		nextDelay := batchDelay
-		if noTasksFoundCount > 0 && len(br.manualBackfills) == 0 {
+		br.manualBackfillsLock.Lock()
+		hasManualTasks := len(br.manualBackfills) > 0
+		br.manualBackfillsLock.Unlock()
+		if noTasksFoundCount > 0 && !hasManualTasks {
 			extraDelay := batchDelay * time.Duration(noTasksFoundCount)
 			nextDelay += min(BackfillQueueMaxEmptyBackoff, extraDelay)
 		}
@@ -105,14 +152,16 @@ func (br *Bridge) RunBackfillQueue() {
 			wokenUp = true
 		case <-stopChan:
 			log.Info().Msg("Stopping backfill queue")
+			br.manualBackfillsLock.Lock()
+			br.backfillQueueRunning = false
+			br.manualBackfillsLock.Unlock()
 			br.flushManualBackfillQueue()
 			return
 		case <-time.After(nextDelay):
 		}
-		select {
-		case manualTask := <-br.manualBackfills:
+		if manualTask := br.popManualBackfill(); manualTask != nil {
 			manualTask.addLogAndDo(ctx)
-		default:
+		} else {
 			backfillTask, err := br.DB.BackfillTask.GetNext(ctx)
 			if err != nil {
 				log.Err(err).Msg("Failed to get next backfill queue entry")
