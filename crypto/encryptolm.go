@@ -8,7 +8,7 @@ package crypto
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 
 	"maunium.net/go/mautrix"
@@ -84,7 +84,6 @@ func (mach *OlmMachine) encryptOlmEvent(ctx context.Context, session *OlmSession
 	defer mach.olmLock.Unlock()
 	evt := &DecryptedOlmEvent{
 		Sender:           mach.Client.UserID,
-		SenderDeviceID:   mach.Client.DeviceID,
 		SenderDeviceKeys: senderDeviceKeys,
 		Keys:             OlmEventKeys{Ed25519: mach.account.SigningKey()},
 		Recipient:        recipient.UserID,
@@ -181,7 +180,7 @@ func (mach *OlmMachine) createOutboundSessions(ctx context.Context, input map[id
 				continue
 			}
 			identity := input[userID][deviceID]
-			if ok, err := signatures.VerifySignatureJSON(oneTimeKey.RawData, userID, deviceID.String(), identity.SigningKey); err != nil {
+			if ok, err := signatures.VerifySignatureJSON(&oneTimeKey, userID, deviceID.String(), identity.SigningKey); err != nil {
 				log.Error().Err(err).Msg("Failed to verify signature of one-time key")
 			} else if !ok {
 				log.Warn().Msg("One-time key has invalid signature from device")

@@ -116,7 +116,7 @@ func TestPushRule_Match_Conditions_RelatedEvent(t *testing.T) {
 	cond1 := &pushrules.PushCondition{
 		Kind:    pushrules.KindRelatedEventMatch,
 		Key:     "sender",
-		Pattern: "@tulir:maunium.net",
+		Pattern: new("@tulir:maunium.net"),
 	}
 	rule := &pushrules.PushRule{
 		Type:       pushrules.OverrideRule,

@@ -8,7 +8,7 @@ package matrix
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +26,7 @@ import (
 	"go.mau.fi/util/exhttp"
 	"go.mau.fi/util/exstrings"
 	"go.mau.fi/util/jsontime"
+	"go.mau.fi/util/l10n"
 	"go.mau.fi/util/requestlog"
 
 	"maunium.net/go/mautrix"
@@ -45,6 +46,13 @@ type matrixAuthCacheEntry struct {
 	UserID  id.UserID
 }
 
+type completedLoginData struct {
+	userLoginID  networkid.UserLoginID
+	userID       id.UserID
+	instructions l10n.Message
+	err          error
+}
+
 type ProvisioningAPI struct {
 	Router *http.ServeMux
 
@@ -54,8 +62,13 @@ type ProvisioningAPI struct {
 
 	fedClient *federation.Client
 
-	logins     map[string]*ProvLogin
-	loginsLock sync.RWMutex
+	logins map[string]*ProvLogin
+	// Two generations, so each finished login is kept until two rotations have passed.
+	completedLogins          map[string]*completedLoginData
+	prevCompletedLogins      map[string]*completedLoginData
+	completedLoginsRotatedAt time.Time
+	startedAt                time.Time
+	loginsLock               sync.RWMutex
 
 	matrixAuthCache     map[string]matrixAuthCacheEntry
 	matrixAuthCacheLock sync.Mutex
@@ -116,6 +129,10 @@ func inputRequestIDMiddleware(header string) exhttp.Middleware {
 func (prov *ProvisioningAPI) Init() {
 	prov.matrixAuthCache = make(map[string]matrixAuthCacheEntry)
 	prov.logins = make(map[string]*ProvLogin)
+	prov.completedLogins = make(map[string]*completedLoginData)
+	prov.completedLoginsRotatedAt = time.Now()
+	// Login IDs are xids, which only have second precision.
+	prov.startedAt = time.Now().Truncate(time.Second)
 	prov.net = prov.br.Bridge.Network
 	prov.log = prov.br.Log.With().Str("component", "provisioning").Logger()
 	prov.fedClient = federation.NewClient("", nil, nil, exhttp.SensibleClientSettings.WithGlobalTimeout(20*time.Second))
@@ -145,6 +162,13 @@ func (prov *ProvisioningAPI) Init() {
 	prov.Router.HandleFunc("GET /v3/image_pack/list", prov.ListImagePacks)
 	prov.Router.HandleFunc("POST /v3/resolve_media/{eventID}", prov.PostResolveMedia)
 	prov.Router.HandleFunc("DELETE /v3/direct_media_keys/{mediaID}", prov.DeleteDirectMediaKeys)
+	// These return login copy, which v4 encodes as l10n.Message objects, see provisioning_v3.go
+	prov.Router.HandleFunc("GET /v4/whoami", prov.GetWhoami)
+	prov.Router.HandleFunc("GET /v4/login/flows", prov.GetLoginFlows)
+	prov.Router.HandleFunc("POST /v4/login/start/{flowID}", prov.PostLoginStart)
+	prov.Router.HandleFunc("POST /v4/login/step/{loginProcessID}/{stepID}/{stepType}", prov.PostLoginStep)
+	prov.Router.HandleFunc("POST /v4/login/step/{loginProcessID}/{stepID}/cancel", prov.PostLoginStepCancel)
+	prov.Router.HandleFunc("POST /v4/login/client_http/{loginProcessID}/{txnID}/{reqID}", prov.PostLoginClientHTTP)
 
 	if prov.br.Config.Provisioning.DebugEndpoints {
 		prov.log.Debug().Msg("Enabling debug API at /debug")
@@ -167,8 +191,8 @@ func (prov *ProvisioningAPI) Init() {
 	}
 
 	errorBodies := exhttp.ErrorBodies{
-		NotFound:         exerrors.Must(new(mautrix.MUnrecognized.WithMessage("Unrecognized endpoint")).MarshalJSON()),
-		MethodNotAllowed: exerrors.Must(new(mautrix.MUnrecognized.WithMessage("Invalid method for endpoint")).MarshalJSON()),
+		NotFound:         exerrors.Must(json.Marshal(new(mautrix.MUnrecognized.WithMessage("Unrecognized endpoint")))),
+		MethodNotAllowed: exerrors.Must(json.Marshal(new(mautrix.MUnrecognized.WithMessage("Invalid method for endpoint")))),
 	}
 	requestIDHeader := prov.br.Config.Provisioning.RequestIDHeader
 	if requestIDHeader == "" {
@@ -371,11 +395,19 @@ func (prov *ProvisioningAPI) GetWhoami(w http.ResponseWriter, r *http.Request) {
 			SpaceRoom: login.SpaceRoom,
 		}
 	}
-	exhttp.WriteJSONResponse(w, http.StatusOK, resp)
+	if isV3Request(r) {
+		exhttp.WriteJSONResponse(w, http.StatusOK, &v3RespWhoami{RespWhoami: resp, LoginFlows: toV3LoginFlows(resp.LoginFlows).Flows})
+	} else {
+		exhttp.WriteJSONResponse(w, http.StatusOK, resp)
+	}
 }
 
 type RespLoginFlows struct {
 	Flows []bridgev2.LoginFlow `json:"flows"`
+}
+
+type ReqLoginStart struct {
+	ClientCapabilities bridgev2.ClientCapabilities `json:"client_capabilities,omitempty"`
 }
 
 type RespSubmitLogin struct {
@@ -384,9 +416,7 @@ type RespSubmitLogin struct {
 }
 
 func (prov *ProvisioningAPI) GetLoginFlows(w http.ResponseWriter, r *http.Request) {
-	exhttp.WriteJSONResponse(w, http.StatusOK, &RespLoginFlows{
-		Flows: prov.net.GetLoginFlows(),
-	})
+	writeLoginFlows(w, r, prov.net.GetLoginFlows())
 }
 
 func (prov *ProvisioningAPI) GetCapabilities(w http.ResponseWriter, r *http.Request) {
@@ -465,12 +495,20 @@ type WritableError interface {
 }
 
 func RespondWithError(w http.ResponseWriter, err error, message string) {
+	respondWithError(w, err, message, "")
+}
+
+func respondWithLoginError(w http.ResponseWriter, err error, message string) {
+	respondWithError(w, err, message, mautrix.LoginErrorKindInternal)
+}
+
+func respondWithError(w http.ResponseWriter, err error, message string, fallbackKind mautrix.LoginErrorKind) {
 	if we, ok := errors.AsType[WritableError](err); ok {
 		we.Write(w)
 	} else if errors.Is(err, bridgev2.ErrNotLoggedIn) {
 		mautrix.MForbidden.WithMessage("Login is not logged in").Write(w)
 	} else {
-		mautrix.MUnknown.WithMessage(message).WithInternalError(err).Write(w)
+		mautrix.MUnknown.WithMessage(message).WithInternalError(err).WithLoginErrorKind(fallbackKind).Write(w)
 	}
 }
 
@@ -482,7 +520,7 @@ func (prov *ProvisioningAPI) PostViewLimitedMedia(w http.ResponseWriter, r *http
 	var request struct {
 		Limit *event.BeeperViewLimitedMedia `json:"com.beeper.view_limited"`
 	}
-	err := json.NewDecoder(r.Body).Decode(&request)
+	err := json.UnmarshalRead(r.Body, &request)
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to decode request body")
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
@@ -546,7 +584,7 @@ type ReqSearchUsers struct {
 
 func (prov *ProvisioningAPI) PostSearchUsers(w http.ResponseWriter, r *http.Request) {
 	var req ReqSearchUsers
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := json.UnmarshalRead(r.Body, &req)
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to decode request body")
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
@@ -574,7 +612,7 @@ func (prov *ProvisioningAPI) PostCreateDM(w http.ResponseWriter, r *http.Request
 
 func (prov *ProvisioningAPI) PostCreateGroup(w http.ResponseWriter, r *http.Request) {
 	var req bridgev2.GroupCreateParams
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := json.UnmarshalRead(r.Body, &req)
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to decode request body")
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
@@ -602,7 +640,7 @@ func (prov *ProvisioningAPI) PostUpdateProfile(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var req bridgev2.ProfileUpdateParams
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
 		return
 	}
@@ -652,6 +690,7 @@ func (prov *ProvisioningAPI) PostPaginate(w http.ResponseWriter, r *http.Request
 		prov.br.Bridge.WakeupBackfillQueue(&bridgev2.ManualBackfill{
 			Source:     login,
 			Portal:     portal,
+			RequestCtx: r.Context(),
 			LogContext: copyRequestIDToLogContext(r),
 			DoneCallback: func(err error) {
 				if done.Swap(true) {
@@ -720,7 +759,7 @@ func (prov *ProvisioningAPI) PostResolveMedia(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var params provisionutil.ReqResolveMedia
-	err := json.NewDecoder(r.Body).Decode(&params)
+	err := json.UnmarshalRead(r.Body, &params)
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to decode request body")
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
