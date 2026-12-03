@@ -25,22 +25,32 @@ const BackfillQueueErrorBackoff = 1 * time.Minute
 const BackfillQueueMaxEmptyBackoff = 10 * time.Minute
 
 func (br *Bridge) WakeupBackfillQueue(manualTask ...*ManualBackfill) {
-	if br.IsStopping() {
+	if !br.Config.Backfill.Enabled || !br.Config.Backfill.Queue.AnyEnabled() || br.IsStopping() {
 		for _, task := range manualTask {
 			if task.DoneCallback != nil {
 				task.DoneCallback(errBackfillQueueStopped)
 			}
 		}
 		return
-	}
-	if !br.Config.Backfill.Queue.Enabled {
-		for _, task := range manualTask {
-			go task.addLogAndDo(task.Portal.Log.WithContext(br.BackgroundCtx))
+	} else if br.Background {
+		if len(manualTask) > 0 {
+			// This shouldn't happen in general, but handle it anyway if it does.
+			br.Log.Warn().Msg("Running manual backfill tasks asynchronously as bridge is in background mode")
+			for _, task := range manualTask {
+				go task.addLogAndDo(task.Portal.Log.WithContext(br.BackgroundCtx))
+			}
 		}
 		return
 	}
+	stopCh := br.stopBackfillQueue.GetChan()
 	for _, task := range manualTask {
-		br.manualBackfills <- task
+		select {
+		case br.manualBackfills <- task:
+		case <-stopCh:
+			if task.DoneCallback != nil {
+				task.DoneCallback(errBackfillQueueStopped)
+			}
+		}
 	}
 	select {
 	case br.wakeupBackfillQueue <- struct{}{}:
@@ -75,14 +85,10 @@ func (br *Bridge) flushManualBackfillQueue() {
 }
 
 func (br *Bridge) RunBackfillQueue() {
-	if !br.Config.Backfill.Queue.Enabled || !br.Config.Backfill.Enabled {
+	if !br.Config.Backfill.Queue.AnyEnabled() || !br.Config.Backfill.Enabled {
 		return
 	}
 	log := br.Log.With().Str("component", "backfill queue").Logger()
-	if !br.Matrix.GetCapabilities().BatchSending {
-		log.Warn().Msg("Backfill queue is enabled in config, but Matrix server doesn't support batch sending")
-		return
-	}
 	ctx, cancel := context.WithCancel(log.WithContext(br.BackgroundCtx))
 	stopChan := br.stopBackfillQueue.GetChan()
 	go func() {
@@ -99,6 +105,10 @@ func (br *Bridge) RunBackfillQueue() {
 			nextDelay += min(BackfillQueueMaxEmptyBackoff, extraDelay)
 		}
 		wokenUp := false
+		var delayChan <-chan time.Time
+		if br.Config.Backfill.Queue.Enabled {
+			delayChan = time.After(nextDelay)
+		}
 		select {
 		case <-br.wakeupBackfillQueue:
 			noTasksFoundCount = 0
@@ -107,12 +117,15 @@ func (br *Bridge) RunBackfillQueue() {
 			log.Info().Msg("Stopping backfill queue")
 			br.flushManualBackfillQueue()
 			return
-		case <-time.After(nextDelay):
+		case <-delayChan:
 		}
 		select {
 		case manualTask := <-br.manualBackfills:
 			manualTask.addLogAndDo(ctx)
 		default:
+			if !br.Config.Backfill.Queue.Enabled {
+				continue
+			}
 			backfillTask, err := br.DB.BackfillTask.GetNext(ctx)
 			if err != nil {
 				log.Err(err).Msg("Failed to get next backfill queue entry")
