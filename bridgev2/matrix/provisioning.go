@@ -776,7 +776,7 @@ func (prov *ProvisioningAPI) setViewingChatDevice(
 	if winner != nil {
 		portal = winner.portal
 	}
-	if portal != vc.current || (winner != nil && winner == next) {
+	if (portal == nil) != (vc.current == nil) || (portal != nil && portal.PortalKey != vc.current.PortalKey) {
 		err := api.HandleMatrixViewingChat(ctx, &bridgev2.MatrixViewingChat{Portal: portal})
 		if err != nil {
 			if prev != nil {
