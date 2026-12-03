@@ -415,6 +415,9 @@ func (br *Connector) ensureConnection(ctx context.Context) error {
 	if br.Config.Homeserver.Software == bridgeconfig.SoftwareHungry && !br.SpecVersions.Supports(mautrix.BeeperFeatureHungry) {
 		br.Log.WithLevel(zerolog.FatalLevel).Msg("The config claims the homeserver is hungryserv, but the /versions response didn't confirm it")
 		return ExitError{18}
+	} else if br.Config.Backfill.Queue.AnyEnabled() && !br.SpecVersions.Supports(mautrix.BeeperFeatureBatchSending) {
+		br.Log.WithLevel(zerolog.FatalLevel).Msg("Backfill queue is enabled in the config, but the homeserver doesn't support it")
+		return ExitError{18}
 	} else if !br.SpecVersions.ContainsGreaterOrEqual(MinSpecVersion) {
 		br.Log.WithLevel(unsupportedServerLogLevel).
 			Stringer("server_supports", br.SpecVersions.GetLatest()).

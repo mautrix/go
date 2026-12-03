@@ -89,10 +89,6 @@ func (br *Bridge) RunBackfillQueue() {
 		return
 	}
 	log := br.Log.With().Str("component", "backfill queue").Logger()
-	if !br.Matrix.GetCapabilities().BatchSending {
-		log.Warn().Msg("Backfill queue is enabled in config, but Matrix server doesn't support batch sending")
-		return
-	}
 	ctx, cancel := context.WithCancel(log.WithContext(br.BackgroundCtx))
 	stopChan := br.stopBackfillQueue.GetChan()
 	go func() {
