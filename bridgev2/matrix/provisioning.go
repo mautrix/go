@@ -55,6 +55,7 @@ type viewingChatDevice struct {
 type viewingChat struct {
 	lock    sync.Mutex
 	removed bool
+	client  bridgev2.NetworkAPI
 	current *bridgev2.Portal
 	devices map[id.DeviceID]*viewingChatDevice
 }
@@ -701,6 +702,9 @@ func (prov *ProvisioningAPI) handleViewingChat(w http.ResponseWriter, r *http.Re
 		return
 	}
 	deviceID := id.DeviceID(r.URL.Query().Get("device_id"))
+	if viewing {
+		prov.clearViewingChatOnOtherLogins(r.Context(), prov.GetUser(r), login.ID, deviceID)
+	}
 	vc := prov.lockViewingChat(login.ID)
 	defer prov.unlockViewingChat(login.ID, vc)
 	device := vc.devices[deviceID]
@@ -721,6 +725,29 @@ func (prov *ProvisioningAPI) handleViewingChat(w http.ResponseWriter, r *http.Re
 		return
 	}
 	exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
+}
+
+func (prov *ProvisioningAPI) clearViewingChatOnOtherLogins(ctx context.Context, user *bridgev2.User, loginID networkid.UserLoginID, deviceID id.DeviceID) {
+	for _, otherLogin := range user.GetUserLogins() {
+		if otherLogin.ID == loginID {
+			continue
+		}
+		prov.viewingChatsLock.Lock()
+		_, ok := prov.viewingChats[otherLogin.ID]
+		prov.viewingChatsLock.Unlock()
+		if !ok {
+			continue
+		}
+		vc := prov.lockViewingChat(otherLogin.ID)
+		if _, ok = vc.devices[deviceID]; ok {
+			api, isViewingAPI := otherLogin.Client.(bridgev2.ChatViewingNetworkAPI)
+			if !isViewingAPI || prov.setViewingChatDevice(ctx, otherLogin, api, vc, deviceID, nil) != nil {
+				vc.devices[deviceID].timer.Stop()
+				delete(vc.devices, deviceID)
+			}
+		}
+		prov.unlockViewingChat(otherLogin.ID, vc)
+	}
 }
 
 func (prov *ProvisioningAPI) lockViewingChat(loginID networkid.UserLoginID) *viewingChat {
@@ -760,6 +787,9 @@ func (prov *ProvisioningAPI) setViewingChatDevice(
 	deviceID id.DeviceID,
 	next *viewingChatDevice,
 ) error {
+	if vc.client != login.Client {
+		vc.client, vc.current = login.Client, nil
+	}
 	prev := vc.devices[deviceID]
 	if next != nil {
 		vc.devices[deviceID] = next
@@ -808,7 +838,7 @@ func (prov *ProvisioningAPI) expireViewingChatDevice(login *bridgev2.UserLogin, 
 	api, ok := login.Client.(bridgev2.ChatViewingNetworkAPI)
 	if !ok || !login.Client.IsLoggedIn() {
 		delete(vc.devices, deviceID)
-		vc.current = nil
+		vc.client, vc.current = nil, nil
 		return
 	}
 	login.Log.Debug().
