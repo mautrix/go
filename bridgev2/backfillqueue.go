@@ -29,15 +29,11 @@ func (br *Bridge) WakeupBackfillQueue(manualTask ...*ManualBackfill) {
 	br.manualBackfillsLock.Lock()
 	if br.IsStopping() {
 		br.manualBackfillsLock.Unlock()
-		for _, task := range manualTask {
-			if task.DoneCallback != nil {
-				task.DoneCallback(errBackfillQueueStopped)
-			}
-		}
+		failManualBackfills(manualTask)
 		return
 	}
 	br.manualBackfills = append(br.manualBackfills, manualTask...)
-	startLoop := len(br.manualBackfills) > 0 && !br.backfillQueueRunning && !br.manualBackfillLoopRunning
+	startLoop := len(br.manualBackfills) > 0 && br.backfillQueueStopChan == nil && !br.manualBackfillLoopRunning
 	if startLoop {
 		br.manualBackfillLoopRunning = true
 	}
@@ -92,7 +88,11 @@ func (br *Bridge) runManualBackfills() {
 	for {
 		br.manualBackfillsLock.Lock()
 		var task *ManualBackfill
-		if !br.IsStopping() && !br.backfillQueueRunning {
+		var stopped []*ManualBackfill
+		if br.IsStopping() {
+			stopped = br.manualBackfills
+			br.manualBackfills = nil
+		} else if br.backfillQueueStopChan == nil {
 			task = br.unlockedPopManualBackfill()
 		}
 		if task == nil {
@@ -100,20 +100,14 @@ func (br *Bridge) runManualBackfills() {
 		}
 		br.manualBackfillsLock.Unlock()
 		if task == nil {
-			if br.IsStopping() {
-				br.flushManualBackfillQueue()
-			}
+			failManualBackfills(stopped)
 			return
 		}
 		task.addLogAndDo(task.Portal.Log.WithContext(br.BackgroundCtx))
 	}
 }
 
-func (br *Bridge) flushManualBackfillQueue() {
-	br.manualBackfillsLock.Lock()
-	tasks := br.manualBackfills
-	br.manualBackfills = nil
-	br.manualBackfillsLock.Unlock()
+func failManualBackfills(tasks []*ManualBackfill) {
 	for _, task := range tasks {
 		if task.DoneCallback != nil {
 			task.DoneCallback(errBackfillQueueStopped)
@@ -139,7 +133,7 @@ func (br *Bridge) RunBackfillQueue() {
 	batchDelay := time.Duration(br.Config.Backfill.Queue.BatchDelay) * time.Second
 	log.Info().Stringer("batch_delay", batchDelay).Msg("Backfill queue starting")
 	br.manualBackfillsLock.Lock()
-	br.backfillQueueRunning = true
+	br.backfillQueueStopChan = stopChan
 	br.manualBackfillsLock.Unlock()
 	noTasksFoundCount := 0
 	for {
@@ -158,10 +152,15 @@ func (br *Bridge) RunBackfillQueue() {
 			wokenUp = true
 		case <-stopChan:
 			log.Info().Msg("Stopping backfill queue")
+			var stopped []*ManualBackfill
 			br.manualBackfillsLock.Lock()
-			br.backfillQueueRunning = false
+			if br.backfillQueueStopChan == stopChan {
+				br.backfillQueueStopChan = nil
+				stopped = br.manualBackfills
+				br.manualBackfills = nil
+			}
 			br.manualBackfillsLock.Unlock()
-			br.flushManualBackfillQueue()
+			failManualBackfills(stopped)
 			return
 		case <-time.After(nextDelay):
 		}

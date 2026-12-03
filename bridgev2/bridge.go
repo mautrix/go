@@ -61,7 +61,7 @@ type Bridge struct {
 	stopBackfillQueue         *exsync.Event
 	manualBackfills           []*ManualBackfill
 	manualBackfillsLock       sync.Mutex
-	backfillQueueRunning      bool
+	backfillQueueStopChan     exsync.EventChan
 	manualBackfillLoopRunning bool
 
 	BackgroundCtx       context.Context
