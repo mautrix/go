@@ -68,9 +68,15 @@ func (br *Bridge) unlockedPopManualBackfill() *ManualBackfill {
 	if len(br.manualBackfills) == 0 {
 		return nil
 	}
-	idx := max(slices.IndexFunc(br.manualBackfills, func(mt *ManualBackfill) bool {
-		return mt.DoneCallback != nil
-	}), 0)
+	idx := 0
+	for i, mt := range br.manualBackfills {
+		if mt.DoneCallback != nil && !slices.ContainsFunc(br.manualBackfills[:i], func(prev *ManualBackfill) bool {
+			return prev.Portal.PortalKey == mt.Portal.PortalKey
+		}) {
+			idx = i
+			break
+		}
+	}
 	task := br.manualBackfills[idx]
 	br.manualBackfills = slices.Delete(br.manualBackfills, idx, idx+1)
 	return task
