@@ -25,10 +25,19 @@ const BackfillQueueErrorBackoff = 1 * time.Minute
 const BackfillQueueMaxEmptyBackoff = 10 * time.Minute
 
 func (br *Bridge) WakeupBackfillQueue(manualTask ...*ManualBackfill) {
-	if !br.Config.Backfill.Queue.AnyEnabled() || br.Background || br.IsStopping() {
+	if !br.Config.Backfill.Queue.AnyEnabled() || br.IsStopping() {
 		for _, task := range manualTask {
 			if task.DoneCallback != nil {
 				task.DoneCallback(errBackfillQueueStopped)
+			}
+		}
+		return
+	} else if br.Background {
+		if len(manualTask) > 0 {
+			// This shouldn't happen in general, but handle it anyway if it does.
+			br.Log.Warn().Msg("Running manual backfill tasks asynchronously as bridge is in background mode")
+			for _, task := range manualTask {
+				go task.addLogAndDo(task.Portal.Log.WithContext(br.BackgroundCtx))
 			}
 		}
 		return
