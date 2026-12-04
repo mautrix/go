@@ -98,42 +98,59 @@ func (br *Bridge) RunBackfillQueue() {
 	batchDelay := time.Duration(br.Config.Backfill.Queue.BatchDelay) * time.Second
 	log.Info().Stringer("batch_delay", batchDelay).Msg("Backfill queue starting")
 	noTasksFoundCount := 0
+	var errorBackoffUntil time.Time
 	for {
-		nextDelay := batchDelay
-		if noTasksFoundCount > 0 && len(br.manualBackfills) == 0 {
-			extraDelay := batchDelay * time.Duration(noTasksFoundCount)
-			nextDelay += min(BackfillQueueMaxEmptyBackoff, extraDelay)
+		if br.stopBackfillQueue.IsSet() {
+			log.Info().Msg("Stopping backfill queue")
+			br.flushManualBackfillQueue()
+			return
 		}
-		wokenUp := false
 		var delayChan <-chan time.Time
 		if br.Config.Backfill.Queue.Enabled {
+			nextDelay := batchDelay
+			if noTasksFoundCount > 0 && len(br.manualBackfills) == 0 {
+				extraDelay := batchDelay * time.Duration(noTasksFoundCount)
+				nextDelay += min(BackfillQueueMaxEmptyBackoff, extraDelay)
+			}
+			if backoffLeft := time.Until(errorBackoffUntil); backoffLeft > nextDelay {
+				nextDelay = backoffLeft
+			}
 			delayChan = time.After(nextDelay)
 		}
+		wokenUp := false
+		var manualTask *ManualBackfill
 		select {
-		case <-br.wakeupBackfillQueue:
-			noTasksFoundCount = 0
-			wokenUp = true
 		case <-stopChan:
 			log.Info().Msg("Stopping backfill queue")
 			br.flushManualBackfillQueue()
 			return
+		case manualTask = <-br.manualBackfills:
+		case <-br.wakeupBackfillQueue:
+			noTasksFoundCount = 0
+			wokenUp = true
 		case <-delayChan:
 		}
+		if manualTask != nil {
+			manualTask.addLogAndDo(ctx)
+			continue
+		}
 		select {
-		case manualTask := <-br.manualBackfills:
+		case manualTask = <-br.manualBackfills:
 			manualTask.addLogAndDo(ctx)
 		default:
-			if !br.Config.Backfill.Queue.Enabled {
+			if !br.Config.Backfill.Queue.Enabled || time.Now().Before(errorBackoffUntil) {
 				continue
 			}
 			backfillTask, err := br.DB.BackfillTask.GetNext(ctx)
 			if err != nil {
 				log.Err(err).Msg("Failed to get next backfill queue entry")
-				time.Sleep(BackfillQueueErrorBackoff)
+				errorBackoffUntil = time.Now().Add(BackfillQueueErrorBackoff)
 				continue
 			} else if backfillTask != nil {
 				backfillTask.FromQueue = true
-				br.DoBackfillTask(ctx, backfillTask)
+				if br.doBackfillTask(ctx, backfillTask) {
+					errorBackoffUntil = time.Now().Add(BackfillQueueErrorBackoff)
+				}
 				noTasksFoundCount = 0
 			} else if !wokenUp {
 				noTasksFoundCount++
@@ -238,6 +255,10 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 }
 
 func (br *Bridge) DoBackfillTask(ctx context.Context, task *database.BackfillTask) {
+	br.doBackfillTask(ctx, task)
+}
+
+func (br *Bridge) doBackfillTask(ctx context.Context, task *database.BackfillTask) bool {
 	log := zerolog.Ctx(ctx).With().
 		Object("portal_key", task.PortalKey).
 		Str("login_id", string(task.UserLoginID)).
@@ -253,18 +274,18 @@ func (br *Bridge) DoBackfillTask(ctx context.Context, task *database.BackfillTas
 	dispatched, err := br.DB.BackfillTask.MarkDispatched(ctx, task)
 	if err != nil {
 		log.Err(err).Msg("Failed to mark backfill task as dispatched")
-		time.Sleep(BackfillQueueErrorBackoff)
-		return
+		return true
 	} else if !dispatched {
 		log.Debug().Msg("Backfill task changed before dispatch")
-		return
+		return false
 	}
+	hadError := false
 	updateTask := true
 	completed, err := br.getPortalAndDoBackfillTask(ctx, task)
 	if err != nil {
 		log.Err(err).Msg("Failed to do backfill task")
 		updateTask = errors.Is(err, errNoMessagesLeftAfterCutoff)
-		time.Sleep(BackfillQueueErrorBackoff)
+		hadError = true
 	} else if completed {
 		log.Info().
 			Int("batch_count", task.BatchCount).
@@ -280,9 +301,10 @@ func (br *Bridge) DoBackfillTask(ctx context.Context, task *database.BackfillTas
 		err = br.DB.BackfillTask.Update(ctx, task)
 		if err != nil {
 			log.Err(err).Msg("Failed to update backfill task")
-			time.Sleep(BackfillQueueErrorBackoff)
+			hadError = true
 		}
 	}
+	return hadError
 }
 
 func (portal *Portal) deleteBackfillQueueTaskIfRoomDoesNotExist(ctx context.Context) bool {
@@ -309,8 +331,7 @@ func (br *Bridge) getPortalAndDoBackfillTask(ctx context.Context, task *database
 		log.Warn().Msg("Portal not found for backfill task")
 		err = br.DB.BackfillTask.Delete(ctx, task.PortalKey)
 		if err != nil {
-			log.Err(err).Msg("Failed to delete backfill task after portal wasn't found")
-			time.Sleep(BackfillQueueErrorBackoff)
+			return false, fmt.Errorf("failed to delete backfill task after portal wasn't found: %w", err)
 		}
 		return false, nil
 	} else if portal.MXID == "" {
