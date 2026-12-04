@@ -341,8 +341,17 @@ func (br *Connector) PreStop() {
 }
 
 func (br *Connector) Stop() {
-	br.messageStatusLock.Lock()
-	br.messageStatusLock.Unlock()
+	statusesSent := make(chan struct{})
+	go func() {
+		br.messageStatusLock.Lock()
+		close(statusesSent)
+		br.messageStatusLock.Unlock()
+	}()
+	select {
+	case <-statusesSent:
+	case <-time.After(4 * time.Second):
+		br.Log.Warn().Msg("Timed out waiting for message statuses to be sent")
+	}
 	br.EventProcessor.Stop()
 	if br.Crypto != nil {
 		br.Crypto.Stop()

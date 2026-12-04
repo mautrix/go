@@ -43,6 +43,8 @@ import (
 type portalMatrixEvent struct {
 	evt    *event.Event
 	sender *User
+
+	failedOnShutdown atomic.Bool
 }
 
 type portalRemoteEvent struct {
@@ -440,7 +442,10 @@ func (portal *Portal) eventLoop() {
 func (portal *Portal) failUnfinishedMatrixEvents() {
 	ctx := portal.Log.WithContext(portal.backgroundCtx)
 	for _, evt := range portal.unfinishedMatrixEvents.AsList() {
-		portal.sendErrorStatus(ctx, evt.evt, ErrBridgeShuttingDown)
+		if portal.unfinishedMatrixEvents.Pop(evt) {
+			evt.failedOnShutdown.Store(true)
+			portal.sendErrorStatus(ctx, evt.evt, ErrBridgeShuttingDown)
+		}
 	}
 }
 
@@ -622,6 +627,9 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 	}()
 	switch evt := rawEvt.(type) {
 	case *portalMatrixEvent:
+		if evt.failedOnShutdown.Load() {
+			return
+		}
 		defer portal.unfinishedMatrixEvents.Remove(evt)
 		isStateRequest := evt.evt.Type == event.BeeperSendState
 		if isStateRequest {
