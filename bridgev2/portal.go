@@ -44,8 +44,17 @@ type portalMatrixEvent struct {
 	evt    *event.Event
 	sender *User
 
-	failedOnShutdown atomic.Bool
+	state      atomic.Uint32
+	handled    chan struct{}
+	statusInfo *MessageStatusEventInfo
 }
+
+const (
+	matrixEventQueued uint32 = iota
+	matrixEventHandling
+	matrixEventHandled
+	matrixEventFailedOnShutdown
+)
 
 type portalRemoteEvent struct {
 	evt     RemoteEvent
@@ -388,12 +397,13 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		}
 		if mxEvt, ok := evt.(*portalMatrixEvent); ok {
 			if _, ok = status.CheckpointTypes[mxEvt.evt.Type]; ok {
-				portal.unfinishedMatrixEvents.Add(mxEvt)
 				if portal.Bridge.IsStopping() {
-					portal.unfinishedMatrixEvents.Remove(mxEvt)
 					portal.sendErrorStatus(ctx, mxEvt.evt, ErrBridgeShuttingDown)
 					return EventHandlingResultFailed.WithError(ErrBridgeShuttingDown)
 				}
+				mxEvt.handled = make(chan struct{})
+				mxEvt.statusInfo = StatusEventInfoFromEvent(mxEvt.evt)
+				portal.unfinishedMatrixEvents.Add(mxEvt)
 			}
 		}
 		select {
@@ -439,12 +449,28 @@ func (portal *Portal) eventLoop() {
 	}
 }
 
-func (portal *Portal) failUnfinishedMatrixEvents() {
+func (portal *Portal) failUnfinishedMatrixEvents(fromStates ...uint32) {
 	ctx := portal.Log.WithContext(portal.backgroundCtx)
 	for _, evt := range portal.unfinishedMatrixEvents.AsList() {
-		if portal.unfinishedMatrixEvents.Pop(evt) {
-			evt.failedOnShutdown.Store(true)
-			portal.sendErrorStatus(ctx, evt.evt, ErrBridgeShuttingDown)
+		for _, from := range fromStates {
+			if evt.state.CompareAndSwap(from, matrixEventFailedOnShutdown) {
+				portal.unfinishedMatrixEvents.Remove(evt)
+				portal.sendErrorStatusWithInfo(ctx, evt.statusInfo, ErrBridgeShuttingDown)
+				break
+			}
+		}
+	}
+}
+
+func (portal *Portal) waitForHandlingMatrixEvents(ctx context.Context) {
+	for _, evt := range portal.unfinishedMatrixEvents.AsList() {
+		if evt.state.Load() != matrixEventHandling {
+			continue
+		}
+		select {
+		case <-evt.handled:
+		case <-ctx.Done():
+			return
 		}
 	}
 }
@@ -602,6 +628,11 @@ func (portal *Portal) getEventCtxWithLog(rawEvt any, idx int) context.Context {
 func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCallback func(res EventHandlingResult)) {
 	log := zerolog.Ctx(ctx)
 	var res EventHandlingResult
+	mxEvt, _ := rawEvt.(*portalMatrixEvent)
+	if mxEvt != nil && !mxEvt.state.CompareAndSwap(matrixEventQueued, matrixEventHandling) {
+		doneCallback(res)
+		return
+	}
 	defer func() {
 		doneCallback(res)
 		if v := recover(); v != nil {
@@ -612,8 +643,8 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 				Msg("Event handling panicked")
 			switch evt := rawEvt.(type) {
 			case *portalMatrixEvent:
-				if evt.evt.ID != "" {
-					go portal.sendErrorStatus(ctx, evt.evt, ErrPanicInEventHandler)
+				if evt.evt.ID != "" && evt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled) {
+					portal.sendErrorStatus(ctx, evt.evt, ErrPanicInEventHandler)
 				}
 			case *portalCreateEvent:
 				evt.cb(fmt.Errorf("portal creation panicked"))
@@ -624,13 +655,15 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 				"handler_type": fmt.Sprintf("%T", rawEvt),
 			})
 		}
+		if mxEvt != nil {
+			portal.unfinishedMatrixEvents.Remove(mxEvt)
+			if mxEvt.handled != nil {
+				close(mxEvt.handled)
+			}
+		}
 	}()
 	switch evt := rawEvt.(type) {
 	case *portalMatrixEvent:
-		if evt.failedOnShutdown.Load() {
-			return
-		}
-		defer portal.unfinishedMatrixEvents.Remove(evt)
 		isStateRequest := evt.evt.Type == event.BeeperSendState
 		if isStateRequest {
 			if err := portal.unwrapBeeperSendState(ctx, evt.evt); err != nil {
@@ -639,7 +672,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 			}
 		}
 		res = portal.handleMatrixEvent(ctx, evt.sender, evt.evt, isStateRequest)
-		if portal.backgroundCtx.Err() != nil {
+		if !evt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled) || portal.backgroundCtx.Err() != nil {
 			return
 		}
 		if res.SendMSS {
@@ -798,6 +831,10 @@ func (portal *Portal) sendSuccessStatus(ctx context.Context, evt *event.Event, s
 }
 
 func (portal *Portal) sendErrorStatus(ctx context.Context, evt *event.Event, err error) {
+	portal.sendErrorStatusWithInfo(ctx, StatusEventInfoFromEvent(evt), err)
+}
+
+func (portal *Portal) sendErrorStatusWithInfo(ctx context.Context, info *MessageStatusEventInfo, err error) {
 	status := WrapErrorInStatus(err)
 	if status.Status == "" {
 		status.Status = event.MessageStatusRetriable
@@ -808,7 +845,7 @@ func (portal *Portal) sendErrorStatus(ctx context.Context, evt *event.Event, err
 	if status.InternalError == nil {
 		status.InternalError = err
 	}
-	portal.Bridge.Matrix.SendMessageStatus(ctx, &status, StatusEventInfoFromEvent(evt))
+	portal.Bridge.Matrix.SendMessageStatus(ctx, &status, info)
 }
 
 func (portal *Portal) checkConfusableName(ctx context.Context, userID id.UserID, name string) bool {
