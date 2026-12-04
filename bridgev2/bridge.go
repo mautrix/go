@@ -505,19 +505,18 @@ func (br *Bridge) StopWithTimeout(timeout time.Duration) {
 	br.stop(false, timeout)
 }
 
-func (br *Bridge) finishPortalMatrixEvents(deadline time.Time) {
+func (br *Bridge) finishPortalMatrixEvents(timeout time.Duration) {
 	br.cacheLock.Lock()
 	portals := slices.Collect(maps.Values(br.portalsByKey))
 	br.cacheLock.Unlock()
 	for _, portal := range portals {
 		portal.failUnfinishedMatrixEvents(matrixEventQueued)
 	}
-	ctx := br.BackgroundCtx
-	if !deadline.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline)
-		defer cancel()
+	if timeout <= 0 || timeout > StopEventHandlingTimeout {
+		timeout = StopEventHandlingTimeout
 	}
+	ctx, cancel := context.WithTimeout(br.BackgroundCtx, timeout)
+	defer cancel()
 	for _, portal := range portals {
 		portal.waitForHandlingMatrixEvents(ctx)
 	}
@@ -528,14 +527,13 @@ func (br *Bridge) finishPortalMatrixEvents(deadline time.Time) {
 
 func (br *Bridge) stop(isRunOnce bool, timeout time.Duration) {
 	br.Log.Info().Msg("Shutting down bridge")
-	var deadline time.Time
-	if timeout > 0 {
-		deadline = time.Now().Add(timeout)
-	}
 	br.stopping.Store(true)
 	br.DisappearLoop.Stop()
 	br.stopBackfillQueue.Set()
 	br.Matrix.PreStop()
+	if br.Config.PortalEventBuffer != 0 {
+		br.finishPortalMatrixEvents(timeout)
+	}
 	if !isRunOnce {
 		br.cacheLock.Lock()
 		var wg sync.WaitGroup
@@ -549,9 +547,6 @@ func (br *Bridge) stop(isRunOnce bool, timeout time.Duration) {
 		}
 		br.cacheLock.Unlock()
 		wg.Wait()
-	}
-	if br.Config.PortalEventBuffer != 0 {
-		br.finishPortalMatrixEvents(deadline)
 	}
 	br.Matrix.Stop()
 	if br.cancelBackgroundCtx != nil {

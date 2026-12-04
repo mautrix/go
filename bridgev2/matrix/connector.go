@@ -556,7 +556,10 @@ func (br *Connector) SendBridgeStatus(ctx context.Context, state *status.BridgeS
 }
 
 func (br *Connector) SendMessageStatus(ctx context.Context, ms *bridgev2.MessageStatus, evt *bridgev2.MessageStatusEventInfo) {
-	br.messageStatusLock.RLock()
+	if !br.messageStatusLock.TryRLock() {
+		go br.internalSendMessageStatus(ctx, ms, evt, "")
+		return
+	}
 	go func() {
 		defer br.messageStatusLock.RUnlock()
 		br.internalSendMessageStatus(ctx, ms, evt, "")
