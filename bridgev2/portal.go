@@ -687,7 +687,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 			}
 		}
 		res = portal.handleMatrixEvent(ctx, evt.sender, evt.evt, isStateRequest)
-		if portal.backgroundCtx.Err() != nil {
+		if portal.backgroundCtx.Err() != nil && (evt.handled == nil || portal.Bridge.BackgroundCtx.Err() == nil) {
 			return
 		}
 		if res.SendMSS {

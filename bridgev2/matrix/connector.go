@@ -99,7 +99,9 @@ type Connector struct {
 	wsShortCircuitReconnectBackoff chan struct{}
 	wsStartupWait                  *sync.WaitGroup
 	stopping                       bool
-	messageStatusLock              sync.RWMutex
+	messageStatusLock              sync.Mutex
+	messageStatusQueues            map[id.EventID][]queuedMessageStatus
+	messageStatusesSent            chan struct{}
 	hasSentAnyStates               bool
 	OnWebsocketReplaced            func()
 }
@@ -341,16 +343,18 @@ func (br *Connector) PreStop() {
 }
 
 func (br *Connector) Stop() {
-	statusesSent := make(chan struct{})
-	go func() {
-		br.messageStatusLock.Lock()
-		close(statusesSent)
-		br.messageStatusLock.Unlock()
-	}()
-	select {
-	case <-statusesSent:
-	case <-time.After(4 * time.Second):
-		br.Log.Warn().Msg("Timed out waiting for message statuses to be sent")
+	br.messageStatusLock.Lock()
+	if len(br.messageStatusQueues) > 0 && br.messageStatusesSent == nil {
+		br.messageStatusesSent = make(chan struct{})
+	}
+	statusesSent := br.messageStatusesSent
+	br.messageStatusLock.Unlock()
+	if statusesSent != nil {
+		select {
+		case <-statusesSent:
+		case <-time.After(4 * time.Second):
+			br.Log.Warn().Msg("Timed out waiting for message statuses to be sent")
+		}
 	}
 	br.EventProcessor.Stop()
 	if br.Crypto != nil {
@@ -555,15 +559,45 @@ func (br *Connector) SendBridgeStatus(ctx context.Context, state *status.BridgeS
 	}
 }
 
+type queuedMessageStatus struct {
+	ctx context.Context
+	ms  *bridgev2.MessageStatus
+	evt *bridgev2.MessageStatusEventInfo
+}
+
 func (br *Connector) SendMessageStatus(ctx context.Context, ms *bridgev2.MessageStatus, evt *bridgev2.MessageStatusEventInfo) {
-	if !br.messageStatusLock.TryRLock() {
-		go br.internalSendMessageStatus(ctx, ms, evt, "")
-		return
+	br.messageStatusLock.Lock()
+	defer br.messageStatusLock.Unlock()
+	queue, running := br.messageStatusQueues[evt.SourceEventID]
+	if br.messageStatusQueues == nil {
+		br.messageStatusQueues = make(map[id.EventID][]queuedMessageStatus)
 	}
-	go func() {
-		defer br.messageStatusLock.RUnlock()
-		br.internalSendMessageStatus(ctx, ms, evt, "")
-	}()
+	br.messageStatusQueues[evt.SourceEventID] = append(queue, queuedMessageStatus{ctx: context.WithoutCancel(ctx), ms: ms, evt: evt})
+	if !running {
+		go br.sendQueuedMessageStatuses(evt.SourceEventID)
+	}
+}
+
+func (br *Connector) sendQueuedMessageStatuses(evtID id.EventID) {
+	for {
+		br.messageStatusLock.Lock()
+		queue := br.messageStatusQueues[evtID]
+		if len(queue) == 0 {
+			delete(br.messageStatusQueues, evtID)
+			if len(br.messageStatusQueues) == 0 && br.messageStatusesSent != nil {
+				close(br.messageStatusesSent)
+				br.messageStatusesSent = nil
+			}
+			br.messageStatusLock.Unlock()
+			return
+		}
+		next := queue[0]
+		br.messageStatusQueues[evtID] = queue[1:]
+		br.messageStatusLock.Unlock()
+		ctx, cancel := context.WithTimeout(next.ctx, time.Minute)
+		br.internalSendMessageStatus(ctx, next.ms, next.evt, "")
+		cancel()
+	}
 }
 
 func (br *Connector) internalSendMessageStatus(ctx context.Context, ms *bridgev2.MessageStatus, evt *bridgev2.MessageStatusEventInfo, editEvent id.EventID) id.EventID {
