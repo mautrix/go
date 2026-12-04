@@ -740,11 +740,6 @@ func (br *Connector) GetEventSizeLimit(ctx context.Context, roomID id.RoomID) in
 }
 
 func (br *Connector) BatchSend(ctx context.Context, roomID id.RoomID, req *mautrix.ReqBeeperBatchSend, extras []*bridgev2.MatrixSendExtra) (*mautrix.RespBeeperBatchSend, error) {
-	for _, evt := range req.Events {
-		if msgContent, ok := evt.Content.Parsed.(*event.MessageEventContent); ok && (evt.Type == event.EventMessage || evt.Type == event.EventSticker) {
-			msgContent.AddForwardedFallback()
-		}
-	}
 	if encrypted, err := br.isEncrypted(ctx, roomID); err != nil {
 		return nil, fmt.Errorf("failed to check if room is encrypted: %w", err)
 	} else if encrypted {

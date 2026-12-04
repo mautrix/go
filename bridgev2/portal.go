@@ -3163,6 +3163,9 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	if limiter, ok := portal.Bridge.Matrix.(MatrixConnectorWithEventSizeLimit); ok {
 		limit = limiter.GetEventSizeLimit(ctx, portal.MXID)
 	}
+	if msg.MSC4553Forwarded != nil && msg.MSC4553Forwarded.Content == nil {
+		limit /= 2
+	}
 	origSize := messageContentSize(content, msg)
 	if origSize <= limit {
 		return

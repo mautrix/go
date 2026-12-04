@@ -19,9 +19,6 @@ type MSC4553Forwarded struct {
 }
 
 func (content *MessageEventContent) AddForwardedFallback() {
-	if content.NewContent != nil && content.NewContent != content {
-		content.NewContent.AddForwardedFallback()
-	}
 	fwd := content.MSC4553Forwarded
 	if fwd == nil || fwd.Content != nil {
 		return
@@ -57,7 +54,7 @@ func (content *MessageEventContent) AddForwardedFallback() {
 	if fwd.Sender != "" {
 		senderLink = fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(fwd.Sender.URI().MatrixToURL()), html.EscapeString(fwd.Sender.String()))
 	}
-	if content.MsgType == MsgEmote && text != "" {
+	if content.MsgType == MsgEmote {
 		content.MsgType = MsgText
 		actor, actorHTML := "Sender", "Sender"
 		if fwd.Sender != "" {
