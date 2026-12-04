@@ -72,6 +72,9 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 		return
 	} else if len(resp.Messages) == 0 {
 		log.Debug().Msg("No messages to backfill")
+		if lastMessage == nil {
+			portal.seedBackfillTaskFromForward(ctx, resp)
+		}
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
 		}
@@ -95,10 +98,12 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 			aggressiveDedup = true
 		}
 	}
-	// TODO mark backfill queue task as done if last message is nil (-> room was empty) and HasMore is false?
 	resp.Messages = portal.cutoffMessages(ctx, resp.Messages, aggressiveDedup, true, lastMessage)
 	if len(resp.Messages) == 0 {
 		log.Warn().Msg("No messages left to backfill after cutting off old messages")
+		if lastMessage == nil {
+			portal.seedBackfillTaskFromForward(ctx, resp)
+		}
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
 		}
@@ -109,6 +114,41 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 		log.Err(err).Msg("Failed to send forward backfill")
 	} else {
 		portal.markBackfillReadUpTo(ctx, source, resp)
+		if lastMessage == nil {
+			portal.seedBackfillTaskFromForward(ctx, resp)
+		}
+	}
+}
+
+func (portal *Portal) seedBackfillTaskFromForward(ctx context.Context, resp *FetchMessagesResponse) {
+	if !resp.UpdateBackfillTask || portal.backgroundCtx.Err() != nil {
+		return
+	}
+	task, err := portal.Bridge.DB.BackfillTask.GetNextForPortal(ctx, portal.PortalKey, false)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to get backfill task to update from forward backfill")
+		return
+	} else if task == nil || task.Cursor != "" || task.BatchCount > 0 || !task.DispatchedAt.IsZero() {
+		return
+	}
+	task.Cursor = resp.Cursor
+	task.IsDone = !resp.HasMore
+	task.QueueDone = task.IsDone
+	if len(resp.Messages) > 0 {
+		task.OldestMessageID = resp.Messages[0].ID
+	}
+	batchDelay := time.Duration(portal.Bridge.Config.Backfill.Queue.BatchDelay) * time.Second
+	if task.IsDone {
+		task.CompletedAt = time.Now()
+		task.NextDispatchMinTS = task.CompletedAt.Add(batchDelay)
+	} else if task.Cursor != "" {
+		if nextTS := time.Now().Add(batchDelay); nextTS.After(task.NextDispatchMinTS) {
+			task.NextDispatchMinTS = nextTS
+		}
+	}
+	err = portal.Bridge.DB.BackfillTask.Update(ctx, task)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to update backfill task from forward backfill")
 	}
 }
 
@@ -235,6 +275,10 @@ func (portal *Portal) doBackwardsBackfill(ctx context.Context, source *UserLogin
 		if firstMessage != nil && firstMessage.Timestamp.Unix() == 0 {
 			task.IsDone = true
 			task.QueueDone = true
+			return false, nil
+		}
+		if task.IsDone {
+			log.Debug().Msg("No messages left after cutting off too new messages, marking backfill task as done")
 			return false, nil
 		}
 		return false, errNoMessagesLeftAfterCutoff
