@@ -235,11 +235,16 @@ func (prov *ProvisioningAPI) getLogin(w http.ResponseWriter, r *http.Request, al
 		return nil
 	}
 	// Logins time out after 30 minutes, so an ID from before the restart but newer than that was still running.
-	if parsedID, err := xid.FromString(loginID); login == nil && err == nil &&
-		parsedID.Time().Before(prov.startedAt) && parsedID.Time().After(prov.startedAt.Add(-loginTimeout)) {
-		zerolog.Ctx(r.Context()).Warn().Str("login_id", loginID).Msg("Login was started before the bridge restarted")
-		ErrLoginLost.Write(w)
-		return nil
+	if parsedID, err := xid.FromString(loginID); login == nil && err == nil {
+		if parsedID.Time().Before(prov.startedAt) && parsedID.Time().After(prov.startedAt.Add(-loginTimeout)) {
+			zerolog.Ctx(r.Context()).Warn().Str("login_id", loginID).Msg("Login was started before the bridge restarted")
+			ErrLoginLost.Write(w)
+			return nil
+		} else if time.Since(parsedID.Time()) > loginTimeout {
+			zerolog.Ctx(r.Context()).Warn().Str("login_id", loginID).Msg("Login has timed out")
+			bridgev2.ErrLoginTimedOut.Write(w)
+			return nil
+		}
 	}
 	zerolog.Ctx(r.Context()).Warn().Str("login_id", loginID).Msg("Login not found")
 	mautrix.MNotFound.WithMessage("Login not found").WithLoginErrorKind(mautrix.LoginErrorKindAbandoned).Write(w)
