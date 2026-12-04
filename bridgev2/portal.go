@@ -3798,7 +3798,7 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 		}
 		portal.sendConvertedReaction(
 			ctx, new.Sender.Sender, intent, targetMessage, new.EmojiID, new.Emoji,
-			new.Timestamp, new.DBMetadata, new.ExtraContent,
+			new.Timestamp, 0, new.DBMetadata, new.ExtraContent,
 			func(z *zerolog.Event) *zerolog.Event {
 				return z.
 					Any("reaction_sender_id", new.Sender).
@@ -3942,12 +3942,12 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 			log.Err(err).Msg("Failed to redact old reaction")
 		}
 	}
-	return portal.sendConvertedReaction(ctx, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, dbMetadata, extra, nil)
+	return portal.sendConvertedReaction(ctx, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, getStreamOrder(evt), dbMetadata, extra, nil)
 }
 
 func (portal *Portal) sendConvertedReaction(
 	ctx context.Context, senderID networkid.UserID, intent MatrixAPI, targetMessage *database.Message,
-	emojiID networkid.EmojiID, emoji string, ts time.Time, dbMetadata any, extraContent map[string]any,
+	emojiID networkid.EmojiID, emoji string, ts time.Time, streamOrder int64, dbMetadata any, extraContent map[string]any,
 	logContext func(*zerolog.Event) *zerolog.Event,
 ) EventHandlingResult {
 	if logContext == nil {
@@ -3980,6 +3980,7 @@ func (portal *Portal) sendConvertedReaction(
 		Raw: extraContent,
 	}, &MatrixSendExtra{
 		Timestamp:    ts,
+		StreamOrder:  streamOrder,
 		ReactionMeta: dbReaction,
 	})
 	if err != nil {

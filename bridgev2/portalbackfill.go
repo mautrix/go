@@ -711,7 +711,7 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 				}
 				portal.sendConvertedReaction(
 					ctx, reaction.Sender.Sender, reactionIntent, targetPart, reaction.EmojiID, reaction.Emoji,
-					reaction.Timestamp, reaction.DBMetadata, reaction.ExtraContent,
+					reaction.Timestamp, 0, reaction.DBMetadata, reaction.ExtraContent,
 					func(z *zerolog.Event) *zerolog.Event {
 						return z.
 							Str("target_message_id", string(msg.ID)).
