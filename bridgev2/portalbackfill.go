@@ -525,6 +525,7 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 		}
 		if part.DontBridge {
 			dbMessage.SetFakeMXID()
+			partMap[part.ID] = dbMessage
 			out.DBMessages = append(out.DBMessages, dbMessage)
 			continue
 		}
@@ -578,10 +579,11 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 		if reaction.Timestamp.IsZero() {
 			reaction.Timestamp = msg.Timestamp.Add(10 * time.Millisecond)
 		}
-		//lint:ignore SA4006 it's a todo
 		targetPart, ok := partMap[*reaction.TargetPart]
 		if !ok {
 			// TODO warning log and/or skip reaction?
+		} else if targetPart.HasFakeMXID() {
+			continue
 		}
 		reactionMXID := portal.Bridge.Matrix.GenerateReactionEventID(portal.MXID, targetPart, reaction.Sender.Sender, reaction.EmojiID)
 		dbReaction := &database.Reaction{
@@ -752,6 +754,9 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 					} else {
 						// TODO warning log and/or skip reaction?
 					}
+				}
+				if targetPart.HasFakeMXID() {
+					continue
 				}
 				portal.sendConvertedReaction(
 					ctx, reaction.Sender.Sender, reactionIntent, targetPart, reaction.EmojiID, reaction.Emoji,
