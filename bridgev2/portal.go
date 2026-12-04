@@ -402,6 +402,7 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 				mxEvt.statusInfo = StatusEventInfoFromEvent(mxEvt.evt)
 				portal.unfinishedMatrixEvents.GetOrSet(mxEvt.evt.ID, mxEvt)
 				if portal.Bridge.IsStopping() && mxEvt.state.CompareAndSwap(matrixEventQueued, matrixEventFailedOnShutdown) {
+					portal.forgetMatrixEvent(mxEvt)
 					portal.sendErrorStatusWithInfo(ctx, mxEvt.statusInfo, ErrBridgeShuttingDown)
 					return EventHandlingResultFailed.WithError(ErrBridgeShuttingDown)
 				}
@@ -455,6 +456,7 @@ func (portal *Portal) failUnfinishedMatrixEvents(fromStates ...uint32) {
 	for _, evt := range portal.unfinishedMatrixEvents.CopyData() {
 		for _, from := range fromStates {
 			if evt.state.CompareAndSwap(from, matrixEventFailedOnShutdown) {
+				portal.forgetMatrixEvent(evt)
 				portal.sendErrorStatusWithInfo(ctx, evt.statusInfo, ErrBridgeShuttingDown)
 				break
 			}
@@ -462,13 +464,16 @@ func (portal *Portal) failUnfinishedMatrixEvents(fromStates ...uint32) {
 	}
 }
 
-func (portal *Portal) claimMatrixEventStatus(evtID id.EventID) bool {
-	evt, ok := portal.unfinishedMatrixEvents.Get(evtID)
-	if !ok {
-		return true
+func (portal *Portal) forgetMatrixEvent(evt *portalMatrixEvent) {
+	if tracked, ok := portal.unfinishedMatrixEvents.Get(evt.evt.ID); ok && tracked == evt {
+		portal.unfinishedMatrixEvents.Delete(evt.evt.ID)
 	}
-	evt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled)
-	return evt.state.Load() != matrixEventFailedOnShutdown
+}
+
+func (portal *Portal) markMatrixEventReported(evtID id.EventID) {
+	if evt, ok := portal.unfinishedMatrixEvents.Get(evtID); ok {
+		evt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled)
+	}
 }
 
 func (portal *Portal) waitForHandlingMatrixEvents(ctx context.Context) {
@@ -666,9 +671,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 		}
 		if mxEvt != nil {
 			mxEvt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled)
-			if tracked, ok := portal.unfinishedMatrixEvents.Get(mxEvt.evt.ID); ok && tracked == mxEvt && mxEvt.state.Load() != matrixEventFailedOnShutdown {
-				portal.unfinishedMatrixEvents.Delete(mxEvt.evt.ID)
-			}
+			portal.forgetMatrixEvent(mxEvt)
 			if mxEvt.handled != nil {
 				close(mxEvt.handled)
 			}
@@ -830,9 +833,7 @@ func (portal *Portal) waitForReceiverLogin(ctx context.Context, login *UserLogin
 }
 
 func (portal *Portal) sendSuccessStatus(ctx context.Context, evt *event.Event, streamOrder int64, newEventID id.EventID, disappear *database.DisappearingSetting) {
-	if !portal.claimMatrixEventStatus(evt.ID) {
-		return
-	}
+	portal.markMatrixEventReported(evt.ID)
 	info := StatusEventInfoFromEvent(evt)
 	info.StreamOrder = streamOrder
 	if newEventID != evt.ID {
@@ -846,9 +847,7 @@ func (portal *Portal) sendSuccessStatus(ctx context.Context, evt *event.Event, s
 }
 
 func (portal *Portal) sendErrorStatus(ctx context.Context, evt *event.Event, err error) {
-	if !portal.claimMatrixEventStatus(evt.ID) {
-		return
-	}
+	portal.markMatrixEventReported(evt.ID)
 	portal.sendErrorStatusWithInfo(ctx, StatusEventInfoFromEvent(evt), err)
 }
 
