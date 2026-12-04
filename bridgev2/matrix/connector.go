@@ -99,6 +99,7 @@ type Connector struct {
 	wsShortCircuitReconnectBackoff chan struct{}
 	wsStartupWait                  *sync.WaitGroup
 	stopping                       bool
+	messageStatusLock              sync.RWMutex
 	hasSentAnyStates               bool
 	OnWebsocketReplaced            func()
 }
@@ -340,6 +341,8 @@ func (br *Connector) PreStop() {
 }
 
 func (br *Connector) Stop() {
+	br.messageStatusLock.Lock()
+	br.messageStatusLock.Unlock()
 	br.EventProcessor.Stop()
 	if br.Crypto != nil {
 		br.Crypto.Stop()
@@ -544,7 +547,11 @@ func (br *Connector) SendBridgeStatus(ctx context.Context, state *status.BridgeS
 }
 
 func (br *Connector) SendMessageStatus(ctx context.Context, ms *bridgev2.MessageStatus, evt *bridgev2.MessageStatusEventInfo) {
-	go br.internalSendMessageStatus(ctx, ms, evt, "")
+	br.messageStatusLock.RLock()
+	go func() {
+		defer br.messageStatusLock.RUnlock()
+		br.internalSendMessageStatus(ctx, ms, evt, "")
+	}()
 }
 
 func (br *Connector) internalSendMessageStatus(ctx context.Context, ms *bridgev2.MessageStatus, evt *bridgev2.MessageStatusEventInfo, editEvent id.EventID) id.EventID {

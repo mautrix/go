@@ -107,6 +107,8 @@ type Portal struct {
 	events         chan portalEvent
 	eventsSendLock sync.RWMutex
 
+	unfinishedMatrixEvents *exsync.Set[*portalMatrixEvent]
+
 	eventsLock sync.Mutex
 	eventIdx   int
 
@@ -144,6 +146,8 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 		outgoingMessages:      make(map[networkid.TransactionID]*outgoingMessage),
 
 		RoomCreated: exsync.NewEvent(),
+
+		unfinishedMatrixEvents: exsync.NewSet[*portalMatrixEvent](),
 	}
 	portal.backgroundCtx, portal.cancelBackground = context.WithCancel(br.BackgroundCtx)
 	portal.deleted = portal.backgroundCtx.Done()
@@ -380,6 +384,16 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		if portal.backgroundCtx.Err() != nil {
 			return EventHandlingResultIgnored
 		}
+		if mxEvt, ok := evt.(*portalMatrixEvent); ok {
+			if _, ok = status.CheckpointTypes[mxEvt.evt.Type]; ok {
+				portal.unfinishedMatrixEvents.Add(mxEvt)
+				if portal.Bridge.IsStopping() {
+					portal.unfinishedMatrixEvents.Remove(mxEvt)
+					portal.sendErrorStatus(ctx, mxEvt.evt, ErrBridgeShuttingDown)
+					return EventHandlingResultFailed.WithError(ErrBridgeShuttingDown)
+				}
+			}
+		}
 		select {
 		case portal.events <- evt:
 			return EventHandlingResultQueued
@@ -420,6 +434,13 @@ func (portal *Portal) eventLoop() {
 		case <-portal.deleted:
 			return
 		}
+	}
+}
+
+func (portal *Portal) failUnfinishedMatrixEvents() {
+	ctx := portal.Log.WithContext(portal.backgroundCtx)
+	for _, evt := range portal.unfinishedMatrixEvents.AsList() {
+		portal.sendErrorStatus(ctx, evt.evt, ErrBridgeShuttingDown)
 	}
 }
 
@@ -601,6 +622,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 	}()
 	switch evt := rawEvt.(type) {
 	case *portalMatrixEvent:
+		defer portal.unfinishedMatrixEvents.Remove(evt)
 		isStateRequest := evt.evt.Type == event.BeeperSendState
 		if isStateRequest {
 			if err := portal.unwrapBeeperSendState(ctx, evt.evt); err != nil {

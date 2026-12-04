@@ -523,6 +523,13 @@ func (br *Bridge) stop(isRunOnce bool, timeout time.Duration) {
 		br.cacheLock.Unlock()
 		wg.Wait()
 	}
+	if br.Config.PortalEventBuffer != 0 {
+		br.cacheLock.Lock()
+		for _, portal := range br.portalsByKey {
+			portal.failUnfinishedMatrixEvents()
+		}
+		br.cacheLock.Unlock()
+	}
 	br.Matrix.Stop()
 	if br.cancelBackgroundCtx != nil {
 		br.cancelBackgroundCtx()
