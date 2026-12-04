@@ -45,9 +45,6 @@ func (content *MessageEventContent) AddForwardedFallback() {
 	}
 	if text != "" {
 		htmlText = original.GetFormattedCaption()
-		if htmlText == "" {
-			htmlText = TextToHTML(text)
-		}
 	}
 
 	var senderLink string
@@ -61,7 +58,9 @@ func (content *MessageEventContent) AddForwardedFallback() {
 			actor, actorHTML = fwd.Sender.String(), senderLink
 		}
 		text = actor + " " + text
-		htmlText = fmt.Sprintf("<em><strong>%s</strong> %s</em>", actorHTML, htmlText)
+		if htmlText != "" {
+			htmlText = fmt.Sprintf("<em><strong>%s</strong> %s</em>", actorHTML, htmlText)
+		}
 	}
 
 	header, htmlHeader := "Forwarded message", "Forwarded message"
@@ -75,10 +74,14 @@ func (content *MessageEventContent) AddForwardedFallback() {
 		htmlHeader += fmt.Sprintf(` - <a href="%s">view original message</a>`, html.EscapeString(link))
 	}
 	content.Body = header
-	content.Format = FormatHTML
-	content.FormattedBody = "<strong>" + htmlHeader + "</strong>"
 	if text != "" {
 		content.Body += "\n" + text
-		content.FormattedBody += "<br><blockquote>" + htmlText + "</blockquote>"
+	}
+	if htmlText != "" {
+		content.Format = FormatHTML
+		content.FormattedBody = "<strong>" + htmlHeader + "</strong><br><blockquote>" + htmlText + "</blockquote>"
+	} else {
+		content.Format = ""
+		content.FormattedBody = ""
 	}
 }
