@@ -45,6 +45,7 @@ type portalMatrixEvent struct {
 	sender *User
 
 	state      atomic.Uint32
+	statusLock sync.Mutex
 	handled    chan struct{}
 	statusInfo *MessageStatusEventInfo
 }
@@ -454,13 +455,15 @@ func (portal *Portal) eventLoop() {
 func (portal *Portal) failUnfinishedMatrixEvents(fromStates ...uint32) {
 	ctx := portal.Log.WithContext(portal.backgroundCtx)
 	for _, evt := range portal.unfinishedMatrixEvents.CopyData() {
+		evt.statusLock.Lock()
 		for _, from := range fromStates {
 			if evt.state.CompareAndSwap(from, matrixEventFailedOnShutdown) {
-				portal.forgetMatrixEvent(evt)
 				portal.sendErrorStatusWithInfo(ctx, evt.statusInfo, ErrBridgeShuttingDown)
+				portal.forgetMatrixEvent(evt)
 				break
 			}
 		}
+		evt.statusLock.Unlock()
 	}
 }
 
@@ -470,10 +473,14 @@ func (portal *Portal) forgetMatrixEvent(evt *portalMatrixEvent) {
 	}
 }
 
-func (portal *Portal) markMatrixEventReported(evtID id.EventID) {
-	if evt, ok := portal.unfinishedMatrixEvents.Get(evtID); ok {
-		evt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled)
+func (portal *Portal) markMatrixEventReported(evtID id.EventID) (unlock func()) {
+	evt, ok := portal.unfinishedMatrixEvents.Get(evtID)
+	if !ok {
+		return func() {}
 	}
+	evt.statusLock.Lock()
+	evt.state.CompareAndSwap(matrixEventHandling, matrixEventHandled)
+	return evt.statusLock.Unlock
 }
 
 func (portal *Portal) waitForHandlingMatrixEvents(ctx context.Context) {
@@ -833,7 +840,7 @@ func (portal *Portal) waitForReceiverLogin(ctx context.Context, login *UserLogin
 }
 
 func (portal *Portal) sendSuccessStatus(ctx context.Context, evt *event.Event, streamOrder int64, newEventID id.EventID, disappear *database.DisappearingSetting) {
-	portal.markMatrixEventReported(evt.ID)
+	defer portal.markMatrixEventReported(evt.ID)()
 	info := StatusEventInfoFromEvent(evt)
 	info.StreamOrder = streamOrder
 	if newEventID != evt.ID {
@@ -847,7 +854,7 @@ func (portal *Portal) sendSuccessStatus(ctx context.Context, evt *event.Event, s
 }
 
 func (portal *Portal) sendErrorStatus(ctx context.Context, evt *event.Event, err error) {
-	portal.markMatrixEventReported(evt.ID)
+	defer portal.markMatrixEventReported(evt.ID)()
 	portal.sendErrorStatusWithInfo(ctx, StatusEventInfoFromEvent(evt), err)
 }
 
