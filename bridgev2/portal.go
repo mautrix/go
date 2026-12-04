@@ -3769,6 +3769,8 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
 		return EventHandlingResultIgnored
+	} else if targetMessage.HasFakeMXID() {
+		return EventHandlingResultIgnored
 	}
 	var existingReactions []*database.Reaction
 	if _, ok := evt.(RemoteEventWithTargetPart); ok {
@@ -3908,6 +3910,8 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 	} else if targetMessage == nil {
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
+		return EventHandlingResultIgnored
+	} else if targetMessage.HasFakeMXID() {
 		return EventHandlingResultIgnored
 	}
 	emoji, emojiID := evt.GetReactionEmoji()
