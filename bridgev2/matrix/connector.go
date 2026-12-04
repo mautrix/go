@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -739,10 +740,27 @@ func (br *Connector) GetEventSizeLimit(ctx context.Context, roomID id.RoomID) in
 	return 64000
 }
 
+func (br *Connector) addForwardedFallback(ctx context.Context, roomID id.RoomID, content *event.Content) {
+	msgContent, ok := content.Parsed.(*event.MessageEventContent)
+	if !ok || msgContent.MSC4553Forwarded == nil || msgContent.MSC4553Forwarded.Content != nil {
+		return
+	}
+	full := *msgContent
+	fwd := *msgContent.MSC4553Forwarded
+	full.MSC4553Forwarded = &fwd
+	full.AddForwardedFallback()
+	data, err := json.Marshal(&event.Content{Parsed: &full, Raw: content.Raw})
+	if err == nil && len(data) <= br.GetEventSizeLimit(ctx, roomID) {
+		*msgContent = full
+	} else {
+		msgContent.AddMinimalForwardedFallback()
+	}
+}
+
 func (br *Connector) BatchSend(ctx context.Context, roomID id.RoomID, req *mautrix.ReqBeeperBatchSend, extras []*bridgev2.MatrixSendExtra) (*mautrix.RespBeeperBatchSend, error) {
 	for _, evt := range req.Events {
-		if msgContent, ok := evt.Content.Parsed.(*event.MessageEventContent); ok && (evt.Type == event.EventMessage || evt.Type == event.EventSticker) {
-			msgContent.AddForwardedFallback()
+		if evt.Type == event.EventMessage || evt.Type == event.EventSticker {
+			br.addForwardedFallback(ctx, roomID, &evt.Content)
 		}
 	}
 	if encrypted, err := br.isEncrypted(ctx, roomID); err != nil {
