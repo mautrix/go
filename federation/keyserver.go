@@ -193,6 +193,7 @@ func (ks *KeyServer) GetQueryKeys(w http.ResponseWriter, r *http.Request) {
 		if key != nil && domain != "" {
 			signature, err := key.SignJSON(otherKey)
 			if err == nil {
+				otherKey = otherKey.Clone()
 				otherKey.Signatures[domain] = map[id.KeyID]string{
 					key.ID: signature,
 				}
