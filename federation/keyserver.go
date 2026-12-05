@@ -189,6 +189,9 @@ func (ks *KeyServer) GetQueryKeys(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			mautrix.MUnknown.WithMessage("Failed to load keys from cache").Write(w)
 			return
+		} else if otherKey == nil {
+			exhttp.WriteJSONResponse(w, http.StatusOK, resp)
+			return
 		}
 		if key != nil && domain != "" {
 			signature, err := key.SignJSON(otherKey)
