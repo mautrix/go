@@ -294,6 +294,9 @@ func (mach *OlmMachine) actuallyDecryptMegolmEvent(ctx context.Context, evt *eve
 	switch {
 	case messageIndex > expectedMessageIndex:
 		// When the index jumps, add indices in between to the missed indices list.
+		if expectedMessageIndex+missedIndexCutoff < messageIndex {
+			expectedMessageIndex = messageIndex - missedIndexCutoff
+		}
 		for i := expectedMessageIndex; i < messageIndex; i++ {
 			sess.RatchetSafety.MissedIndices = append(sess.RatchetSafety.MissedIndices, i)
 		}
@@ -305,14 +308,12 @@ func (mach *OlmMachine) actuallyDecryptMegolmEvent(ctx context.Context, evt *eve
 	default:
 		sess.RatchetSafety.MissedIndices, didModify = removeItem(sess.RatchetSafety.MissedIndices, messageIndex)
 	}
-	// Use presence of ReceivedAt as a sign that this is a recent megolm session,
-	// and therefore it's safe to drop missed indices entirely.
-	if !sess.ReceivedAt.IsZero() && len(sess.RatchetSafety.MissedIndices) > 0 && int(sess.RatchetSafety.MissedIndices[0]) < int(sess.RatchetSafety.NextIndex)-missedIndexCutoff {
+	if len(sess.RatchetSafety.MissedIndices) > 0 && int(sess.RatchetSafety.MissedIndices[0]) < int(sess.RatchetSafety.NextIndex)-missedIndexCutoff {
 		limit := sess.RatchetSafety.NextIndex - missedIndexCutoff
 		var cutoff int
-		for ; cutoff < len(sess.RatchetSafety.MissedIndices) && sess.RatchetSafety.MissedIndices[cutoff] < limit; cutoff++ {
+		for cutoff < len(sess.RatchetSafety.MissedIndices) && sess.RatchetSafety.MissedIndices[cutoff] < limit {
+			cutoff++
 		}
-		sess.RatchetSafety.LostIndices = append(sess.RatchetSafety.LostIndices, sess.RatchetSafety.MissedIndices[:cutoff]...)
 		sess.RatchetSafety.MissedIndices = sess.RatchetSafety.MissedIndices[cutoff:]
 		didModify = true
 	}
@@ -326,7 +327,6 @@ func (mach *OlmMachine) actuallyDecryptMegolmEvent(ctx context.Context, evt *eve
 		Uint32("new_ratchet_index", ratchetTargetIndex).
 		Uint("next_new_index", sess.RatchetSafety.NextIndex).
 		Uints("missed_indices", sess.RatchetSafety.MissedIndices).
-		Uints("lost_indices", sess.RatchetSafety.LostIndices).
 		Int("max_messages", sess.MaxMessages).
 		Logger()
 	if sess.MaxMessages > 0 && int(ratchetTargetIndex) >= sess.MaxMessages && len(sess.RatchetSafety.MissedIndices) == 0 && mach.DeleteFullyUsedKeysOnDecrypt {
