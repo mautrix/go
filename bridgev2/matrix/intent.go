@@ -243,7 +243,7 @@ func (as *ASIntent) DownloadMedia(ctx context.Context, uri id.ContentURIString, 
 	if err != nil {
 		return nil, err
 	}
-	limit := min(as.Connector.MaxDownloadSize, as.Connector.MaxMemoryDownloadSize)
+	limit := as.Connector.GetMemoryDownloadLimit()
 	if resp.ContentLength > limit {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("in-memory %w", makeMediaSizeError(resp.ContentLength, limit))

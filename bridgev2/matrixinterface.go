@@ -144,6 +144,11 @@ type MatrixConnectorWithEventSizeLimit interface {
 	GetEventSizeLimit(ctx context.Context, roomID id.RoomID) int
 }
 
+type MatrixConnectorWithMemoryDownloadLimit interface {
+	MatrixConnector
+	GetMemoryDownloadLimit() int64
+}
+
 type DirectNotificationData struct {
 	Portal    *Portal
 	Sender    *Ghost
