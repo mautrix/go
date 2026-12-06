@@ -3915,7 +3915,12 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 		return EventHandlingResultIgnored
 	}
 	emoji, emojiID := evt.GetReactionEmoji()
-	existingReaction, err := portal.Bridge.DB.Reaction.GetByID(ctx, portal.Receiver, targetMessage.ID, targetMessage.PartID, evt.GetSender().Sender, emojiID)
+	var existingReaction *database.Reaction
+	if _, ok := evt.(RemoteEventWithTargetPart); ok {
+		existingReaction, err = portal.Bridge.DB.Reaction.GetByID(ctx, portal.Receiver, targetMessage.ID, targetMessage.PartID, evt.GetSender().Sender, emojiID)
+	} else {
+		existingReaction, err = portal.Bridge.DB.Reaction.GetByIDWithoutMessagePart(ctx, portal.Receiver, targetMessage.ID, evt.GetSender().Sender, emojiID)
+	}
 	if err != nil {
 		log.Err(err).Msg("Failed to check if reaction is a duplicate")
 		return EventHandlingResultFailed.WithError(err)
@@ -3944,6 +3949,11 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 		}, &MatrixSendExtra{Timestamp: ts})
 		if err != nil {
 			log.Err(err).Msg("Failed to redact old reaction")
+		} else if existingReaction.MessagePartID != targetMessage.PartID {
+			err = portal.Bridge.DB.Reaction.Delete(ctx, existingReaction)
+			if err != nil {
+				log.Err(err).Msg("Failed to delete old reaction from database")
+			}
 		}
 	}
 	return portal.sendConvertedReaction(ctx, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, dbMetadata, extra, nil)
