@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -108,6 +109,17 @@ func (skr *ServerKeyResponse) VerifySelfSignature() error {
 		}
 	}
 	return nil
+}
+
+func (skr *ServerKeyResponse) Clone() *ServerKeyResponse {
+	cloned := *skr
+	cloned.VerifyKeys = maps.Clone(skr.VerifyKeys)
+	cloned.OldVerifyKeys = maps.Clone(skr.OldVerifyKeys)
+	cloned.Signatures = make(map[string]map[id.KeyID]string, len(skr.Signatures))
+	for server, sigs := range skr.Signatures {
+		cloned.Signatures[server] = maps.Clone(sigs)
+	}
+	return &cloned
 }
 
 type ServerVerifyKey struct {

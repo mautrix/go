@@ -321,12 +321,17 @@ func (mp *MediaProxy) getMedia(w http.ResponseWriter, r *http.Request) GetMediaR
 	}
 	resp, err := mp.GetMedia(r.Context(), mediaID, queryToMap(r.URL.Query()))
 	if err != nil {
-		zerolog.Ctx(r.Context()).Err(err).
+		mautrixRespError, isRespError := errors.AsType[mautrix.RespError](err)
+		logLevel := zerolog.ErrorLevel
+		if r.Context().Err() != nil || (isRespError && mautrixRespError.StatusCode >= 400 && mautrixRespError.StatusCode < 500) {
+			logLevel = zerolog.DebugLevel
+		}
+		zerolog.Ctx(r.Context()).WithLevel(logLevel).Err(err).
 			Str("media_id", mediaID).
 			Msg("Failed to get media URL")
 		if errors.Is(err, ErrInvalidMediaIDSyntax) {
 			mautrix.MNotFound.WithMessage("This is a media proxy at %q, other media downloads are not available here", mp.serverName).Write(w)
-		} else if mautrixRespError, ok := errors.AsType[mautrix.RespError](err); ok {
+		} else if isRespError {
 			mautrixRespError.Write(w)
 		} else if exhttp.IsNetworkError(err) {
 			ErrNetworkError.Write(w)
@@ -403,7 +408,7 @@ func (mp *MediaProxy) DownloadMediaFederation(w http.ResponseWriter, r *http.Req
 			return err
 		})
 		if err != nil {
-			log.Err(err).Msg("Failed to do media proxy with temp file")
+			logTempFileError(log, err)
 			if !responseStarted {
 				if mautrixRespError, ok := errors.AsType[mautrix.RespError](err); ok {
 					mautrixRespError.Write(w)
@@ -494,7 +499,7 @@ func (mp *MediaProxy) DownloadMedia(w http.ResponseWriter, r *http.Request) {
 			return err
 		})
 		if err != nil {
-			log.Err(err).Msg("Failed to do media proxy with temp file")
+			logTempFileError(log, err)
 			if !responseStarted {
 				if mautrixRespError, ok := errors.AsType[mautrix.RespError](err); ok {
 					mautrixRespError.Write(w)
@@ -519,6 +524,14 @@ func (mp *MediaProxy) DownloadMedia(w http.ResponseWriter, r *http.Request) {
 	} else {
 		panic(fmt.Errorf("unknown GetMediaResponse type %T", resp))
 	}
+}
+
+func logTempFileError(log *zerolog.Logger, err error) {
+	level := zerolog.ErrorLevel
+	if respErr, ok := errors.AsType[mautrix.RespError](err); ok && respErr.StatusCode >= 400 && respErr.StatusCode < 500 {
+		level = zerolog.DebugLevel
+	}
+	log.WithLevel(level).Err(err).Msg("Failed to do media proxy with temp file")
 }
 
 func doTempFileDownload(

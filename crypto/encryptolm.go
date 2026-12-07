@@ -179,7 +179,11 @@ func (mach *OlmMachine) createOutboundSessions(ctx context.Context, input map[id
 				log.Warn().Msg("Unexpected key ID algorithm in one-time key response")
 				continue
 			}
-			identity := input[userID][deviceID]
+			identity, ok := input[userID][deviceID]
+			if !ok {
+				log.Warn().Msg("Received one-time key for device we didn't request")
+				continue
+			}
 			if ok, err := signatures.VerifySignatureJSON(&oneTimeKey, userID, deviceID.String(), identity.SigningKey); err != nil {
 				log.Error().Err(err).Msg("Failed to verify signature of one-time key")
 			} else if !ok {

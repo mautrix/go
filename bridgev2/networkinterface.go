@@ -606,8 +606,12 @@ type FetchMessagesResponse struct {
 	// This field is required. If it is false, FetchMessages will not be called again.
 	HasMore bool
 	// Whether the batch contains new messages rather than old ones.
-	// Cursor, HasMore and the progress fields will be ignored when this is present.
+	// Cursor, HasMore and the progress fields will be ignored when this is present,
+	// unless UpdateBackfillTask is set on an initial backfill (FetchMessagesParams.AnchorMessage == nil).
 	Forward bool
+	// When set on an initial forward backfill (Forward == true and FetchMessagesParams.AnchorMessage == nil),
+	// Cursor and HasMore are applied to the portal's backwards backfill task.
+	UpdateBackfillTask bool
 	// When sending forward backfill (or the first batch in a room), this field can be set
 	// to mark the messages as read immediately after backfilling.
 	MarkRead bool

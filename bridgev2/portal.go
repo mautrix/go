@@ -3769,6 +3769,8 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
 		return EventHandlingResultIgnored
+	} else if targetMessage.HasFakeMXID() {
+		return EventHandlingResultIgnored
 	}
 	var existingReactions []*database.Reaction
 	if _, ok := evt.(RemoteEventWithTargetPart); ok {
@@ -3908,6 +3910,8 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 	} else if targetMessage == nil {
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
+		return EventHandlingResultIgnored
+	} else if targetMessage.HasFakeMXID() {
 		return EventHandlingResultIgnored
 	}
 	emoji, emojiID := evt.GetReactionEmoji()
@@ -4246,6 +4250,10 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 		readUpTo = lastTarget.Timestamp
 	}
 	if err != nil {
+		if !sender.IsFromMe && errors.Is(err, mautrix.MForbidden) {
+			addTargetLog(log.Debug().Err(err)).Msg("Ignoring read receipt from user who isn't in the room")
+			return EventHandlingResultIgnored
+		}
 		addTargetLog(log.Err(err)).Msg("Failed to bridge read receipt")
 		return EventHandlingResultFailed.WithError(err)
 	} else {
@@ -4482,8 +4490,8 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 }
 
 func (portal *Portal) HandleRemoteBackfill(ctx context.Context, source *UserLogin, backfill RemoteBackfill) EventHandlingResult {
-	if !portal.Bridge.Config.Backfill.Enabled {
-		zerolog.Ctx(ctx).Debug().Msg("Ignoring async backfill event because backfill is disabled")
+	if !portal.Bridge.Config.Backfill.Enabled || !portal.Bridge.Config.Backfill.Queue.AnyEnabled() {
+		zerolog.Ctx(ctx).Debug().Msg("Ignoring async backfill event because backfill queue is disabled")
 		return EventHandlingResultIgnored
 	}
 	data, err := backfill.GetBackfillData(ctx, portal)
