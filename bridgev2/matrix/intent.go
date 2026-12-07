@@ -347,6 +347,9 @@ func (as *ASIntent) UploadMedia(ctx context.Context, roomID id.RoomID, data []by
 		ContentType:  mimeType,
 		FileName:     fileName,
 	})
+	if err != nil {
+		file = nil
+	}
 	return
 }
 
