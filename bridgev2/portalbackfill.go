@@ -735,7 +735,11 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 			return res.Error
 		}
 		if len(dbMessages) > 0 {
-			lastPart = dbMessages[len(dbMessages)-1].MXID
+			for _, part := range dbMessages {
+				if !part.HasFakeMXID() {
+					lastPart = part.MXID
+				}
+			}
 			for _, reaction := range msg.Reactions {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -772,7 +776,7 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 			}
 		}
 	}
-	if markRead {
+	if markRead && lastPart != "" {
 		dp := source.User.DoublePuppet(ctx)
 		if dp != nil {
 			err := dp.MarkRead(ctx, portal.MXID, lastPart, time.Now())
