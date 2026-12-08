@@ -735,9 +735,10 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 			return res.Error
 		}
 		if len(dbMessages) > 0 {
-			for _, part := range dbMessages {
+			for _, part := range slices.Backward(dbMessages) {
 				if !part.HasFakeMXID() {
 					lastPart = part.MXID
+					break
 				}
 			}
 			for _, reaction := range msg.Reactions {
