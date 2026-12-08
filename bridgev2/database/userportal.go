@@ -144,7 +144,7 @@ func (upq *UserPortalQuery) Put(ctx context.Context, up *UserPortal) error {
 }
 
 func (upq *UserPortalQuery) UpdateLastRead(ctx context.Context, login *UserLogin, portal networkid.PortalKey, ts time.Time) error {
-	return upq.Exec(ctx, updateUserPortalLastReadQuery, upq.BridgeID, login.UserMXID, login.ID, portal.ID, portal.Receiver, ts.UnixNano())
+	return upq.Exec(ctx, updateUserPortalLastReadQuery, upq.BridgeID, login.UserMXID, login.ID, portal.ID, portal.Receiver, dbutil.ConvertedPtr(ts, time.Time.UnixNano))
 }
 
 func (upq *UserPortalQuery) MarkAsPreferred(ctx context.Context, login *UserLogin, portal networkid.PortalKey) error {

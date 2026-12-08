@@ -4222,6 +4222,12 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 			threadReadingIntent, _ = intent.(ThreadReadingMatrixAPI)
 		}
 	}
+	sevt, evtOK := evt.(RemoteReadReceiptWithStreamOrder)
+	soIntent, soIntentOK := intent.(StreamOrderReadingMatrixAPI)
+	if lastTarget == nil && (!evtOK || !soIntentOK || sevt.GetReadUpToStreamOrder() == 0) {
+		log.Warn().Msg("No target message found for read receipt")
+		return EventHandlingResultIgnored
+	}
 	if lastTarget != nil {
 		readUpTo = lastTarget.Timestamp
 	} else if readUpTo.IsZero() {
@@ -4232,12 +4238,6 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 	}
 	var addTargetLog func(evt *zerolog.Event) *zerolog.Event
 	if lastTarget == nil {
-		sevt, evtOK := evt.(RemoteReadReceiptWithStreamOrder)
-		soIntent, soIntentOK := intent.(StreamOrderReadingMatrixAPI)
-		if !evtOK || !soIntentOK || sevt.GetReadUpToStreamOrder() == 0 {
-			log.Warn().Msg("No target message found for read receipt")
-			return EventHandlingResultIgnored
-		}
 		targetStreamOrder := sevt.GetReadUpToStreamOrder()
 		addTargetLog = func(evt *zerolog.Event) *zerolog.Event {
 			return evt.Int64("target_stream_order", targetStreamOrder)
