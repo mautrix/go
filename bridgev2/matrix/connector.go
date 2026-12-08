@@ -24,6 +24,7 @@ import (
 	"go.mau.fi/util/dbutil"
 	_ "go.mau.fi/util/dbutil/litestream"
 	"go.mau.fi/util/exbytes"
+	"go.mau.fi/util/exos"
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/random"
 	"golang.org/x/sync/semaphore"
@@ -90,6 +91,7 @@ type Connector struct {
 	IgnoreUnsupportedServer bool
 	MaxDownloadSize         int64
 	MaxMemoryDownloadSize   int64
+	CreateTemp              exos.CreateTempFunc
 
 	EventProcessor *appservice.EventProcessor
 
@@ -130,6 +132,7 @@ func NewConnector(cfg *bridgeconfig.Config) *Connector {
 		c.MaxMemoryDownloadSize = cfg.Matrix.MaxDownloadSize
 	}
 	c.uploadSema = semaphore.NewWeighted(c.MediaConfig.UploadSize + 1)
+	c.CreateTemp = exos.CreateTemp
 	c.Capabilities = &bridgev2.MatrixCapabilities{}
 	c.doublePuppetIntents = exsync.NewMap[id.UserID, *appservice.IntentAPI]()
 	c.messageStatusQueues = make(map[id.EventID]*exsync.Queue[messageStatusRequest])

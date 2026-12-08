@@ -27,6 +27,7 @@ import (
 	"github.com/rs/zerolog/hlog"
 	"go.mau.fi/util/exerrors"
 	"go.mau.fi/util/exhttp"
+	"go.mau.fi/util/exos"
 	"go.mau.fi/util/requestlog"
 
 	"maunium.net/go/mautrix"
@@ -180,6 +181,8 @@ type MediaProxy struct {
 
 	FederationRouter  *http.ServeMux
 	ClientMediaRouter *http.ServeMux
+
+	CreateTemp exos.CreateTempFunc
 }
 
 func New(serverName string, serverKey string, getMedia GetMediaFunc) (*MediaProxy, error) {
@@ -202,6 +205,7 @@ func New(serverName string, serverKey string, getMedia GetMediaFunc) (*MediaProx
 				Version: strings.TrimPrefix(mautrix.VersionWithCommit, "v"),
 			},
 		},
+		CreateTemp: exos.CreateTemp,
 	}
 	mp.FederationRouter = http.NewServeMux()
 	mp.FederationRouter.HandleFunc("GET /v1/media/download/{mediaID}", mp.DownloadMediaFederation)
@@ -393,7 +397,7 @@ func (mp *MediaProxy) DownloadMediaFederation(w http.ResponseWriter, r *http.Req
 			return
 		}
 	} else if fileResp, ok := resp.(*GetMediaResponseFile); ok {
-		responseStarted, err := doTempFileDownload(fileResp, func(r io.Reader, size int64, mimeType string) error {
+		responseStarted, err := mp.doTempFileDownload(fileResp, func(r io.Reader, size int64, mimeType string) error {
 			mpw = startMultipart(ctx, w)
 			if mpw == nil {
 				return fmt.Errorf("failed to start multipart writer")
@@ -489,7 +493,7 @@ func (mp *MediaProxy) DownloadMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	} else if fileResp, ok := resp.(*GetMediaResponseFile); ok {
-		responseStarted, err := doTempFileDownload(fileResp, func(rdr io.Reader, size int64, mimeType string) error {
+		responseStarted, err := mp.doTempFileDownload(fileResp, func(rdr io.Reader, size int64, mimeType string) error {
 			mp.addHeaders(w, mimeType, r.PathValue("fileName"))
 			if size > 0 {
 				w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
@@ -534,19 +538,15 @@ func logTempFileError(log *zerolog.Logger, err error) {
 	log.WithLevel(level).Err(err).Msg("Failed to do media proxy with temp file")
 }
 
-func doTempFileDownload(
+func (mp *MediaProxy) doTempFileDownload(
 	data *GetMediaResponseFile,
 	respond func(r io.Reader, size int64, mimeType string) error,
 ) (bool, error) {
-	tempFile, err := os.CreateTemp("", "mautrix-mediaproxy-*")
+	tempFile, cleanupTemp, err := mp.CreateTemp("mautrix-mediaproxy")
 	if err != nil {
 		return false, fmt.Errorf("failed to create temp file: %w", err)
 	}
-	origTempFile := tempFile
-	defer func() {
-		_ = origTempFile.Close()
-		_ = os.Remove(origTempFile.Name())
-	}()
+	defer cleanupTemp()
 	meta, err := data.Callback(tempFile)
 	if err != nil {
 		return false, err
