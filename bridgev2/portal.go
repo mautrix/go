@@ -1033,11 +1033,8 @@ func (portal *Portal) callReadReceiptHandler(
 			return
 		}
 	}
-	if userPortal == nil {
-		userPortal = database.UserPortalFor(login.UserLogin, portal.PortalKey)
-	} else {
+	if userPortal != nil {
 		evt.LastRead = userPortal.LastRead
-		userPortal = userPortal.CopyWithoutValues()
 	}
 	err := rrClient.HandleMatrixReadReceipt(ctx, evt)
 	if err != nil {
@@ -1045,12 +1042,15 @@ func (portal *Portal) callReadReceiptHandler(
 		return
 	}
 	if !evt.Receipt.IsThread() {
-		userPortal.LastRead = evt.ReadUpTo
-		err = portal.Bridge.DB.UserPortal.Put(ctx, userPortal)
-		if err != nil {
-			zerolog.Ctx(ctx).Err(err).Msg("Failed to save user portal metadata")
-		}
+		portal.saveLastRead(ctx, login, evt.ReadUpTo)
 		portal.startDisappearingAfterRead(ctx, login, evt.ReadUpTo, evt.Receipt.Timestamp, true)
+	}
+}
+
+func (portal *Portal) saveLastRead(ctx context.Context, login *UserLogin, ts time.Time) {
+	err := portal.Bridge.DB.UserPortal.UpdateLastRead(ctx, login.UserLogin, portal.PortalKey, ts)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save last read timestamp")
 	}
 }
 
@@ -4222,6 +4222,14 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 			threadReadingIntent, _ = intent.(ThreadReadingMatrixAPI)
 		}
 	}
+	if lastTarget != nil {
+		readUpTo = lastTarget.Timestamp
+	} else if readUpTo.IsZero() {
+		readUpTo = getEventTS(evt)
+	}
+	if sender.IsFromMe && threadReadingIntent == nil {
+		portal.saveLastRead(ctx, source, readUpTo)
+	}
 	var addTargetLog func(evt *zerolog.Event) *zerolog.Event
 	if lastTarget == nil {
 		sevt, evtOK := evt.(RemoteReadReceiptWithStreamOrder)
@@ -4235,9 +4243,6 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 			return evt.Int64("target_stream_order", targetStreamOrder)
 		}
 		err = soIntent.MarkStreamOrderRead(ctx, portal.MXID, targetStreamOrder, getEventTS(evt))
-		if readUpTo.IsZero() {
-			readUpTo = getEventTS(evt)
-		}
 	} else {
 		addTargetLog = func(evt *zerolog.Event) *zerolog.Event {
 			return evt.Stringer("target_mxid", lastTarget.MXID)
@@ -4247,7 +4252,6 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 		} else {
 			err = intent.MarkRead(ctx, portal.MXID, lastTarget.MXID, getEventTS(evt))
 		}
-		readUpTo = lastTarget.Timestamp
 	}
 	if err != nil {
 		if !sender.IsFromMe && errors.Is(err, mautrix.MForbidden) {
