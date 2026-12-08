@@ -177,11 +177,15 @@ func (br *Bridge) RunOnce(ctx context.Context, loginID networkid.UserLoginID, pa
 	}
 }
 
+func (br *Bridge) SetBackgroundCtx(ctx context.Context) {
+	br.BackgroundCtx, br.cancelBackgroundCtx = context.WithCancel(ctx)
+}
+
 func (br *Bridge) StartConnectors(ctx context.Context) error {
 	br.Log.Info().Msg("Starting bridge")
 	br.stopping.Store(false)
 	if br.BackgroundCtx == nil || br.BackgroundCtx.Err() != nil {
-		br.BackgroundCtx, br.cancelBackgroundCtx = context.WithCancel(context.Background())
+		br.SetBackgroundCtx(context.Background())
 		br.BackgroundCtx = br.Log.WithContext(br.BackgroundCtx)
 	}
 
