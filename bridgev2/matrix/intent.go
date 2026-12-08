@@ -280,14 +280,11 @@ func (as *ASIntent) DownloadMediaToFile(ctx context.Context, uri id.ContentURISt
 	if err != nil {
 		return err
 	}
-	tempFile, err := os.CreateTemp("", "mautrix-download-*")
+	tempFile, cleanupTemp, err := as.Connector.CreateTemp("mautrix-download")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
-	defer func() {
-		_ = tempFile.Close()
-		_ = os.Remove(tempFile.Name())
-	}()
+	defer cleanupTemp()
 	resp, err := as.Matrix().Download(ctx, parsedURI)
 	if err != nil {
 		return fmt.Errorf("failed to send download request: %w", err)
@@ -379,19 +376,16 @@ func (as *ASIntent) UploadMediaStream(
 		return as.UploadMedia(ctx, roomID, buf.Bytes(), res.FileName, res.MimeType)
 	}
 	var tempFile *os.File
-	tempFile, err = os.CreateTemp("", "mautrix-upload-*")
+	var cleanupTemp, cleanupRepl func()
+	tempFile, cleanupTemp, err = as.Connector.CreateTemp("mautrix-upload")
 	if err != nil {
 		err = fmt.Errorf("failed to create temp file: %w", err)
 		return
 	}
-	removeAndClose := func(f *os.File) {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-	}
 	startedAsyncUpload := false
 	defer func() {
 		if !startedAsyncUpload {
-			removeAndClose(tempFile)
+			cleanupTemp()
 		}
 	}()
 	if size > 0 {
@@ -425,9 +419,13 @@ func (as *ASIntent) UploadMediaStream(
 			err = fmt.Errorf("failed to open replacement file: %w", err)
 			return
 		}
+		cleanupRepl = func() {
+			_ = replFile.Close()
+			_ = os.Remove(replFile.Name())
+		}
 		defer func() {
 			if !startedAsyncUpload {
-				removeAndClose(replFile)
+				cleanupRepl()
 			}
 		}()
 	} else {
@@ -469,8 +467,10 @@ func (as *ASIntent) UploadMediaStream(
 	}
 	if as.Connector.Config.Homeserver.AsyncMedia {
 		req.DoneCallback = func() {
-			removeAndClose(replFile)
-			removeAndClose(tempFile)
+			if cleanupRepl != nil {
+				cleanupRepl()
+			}
+			cleanupTemp()
 		}
 		req.AsyncContext = zerolog.Ctx(ctx).WithContext(as.Connector.Bridge.BackgroundCtx)
 		startedAsyncUpload = true
