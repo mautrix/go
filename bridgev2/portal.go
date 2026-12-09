@@ -107,8 +107,6 @@ type Portal struct {
 	events         chan portalEvent
 	eventsSendLock sync.RWMutex
 
-	eventsFull atomic.Bool
-
 	eventsLock sync.Mutex
 	eventIdx   int
 
@@ -387,42 +385,27 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 			return EventHandlingResultQueued
 		case <-portal.deleted:
 			return EventHandlingResultIgnored
-		default:
-			isFirstBlocked := portal.eventsFull.CompareAndSwap(false, true)
-			if isFirstBlocked {
-				zerolog.Ctx(ctx).Warn().
-					Str("portal_id", string(portal.ID)).
-					Msg("Portal event channel is full, queue will block")
-			}
-			ticker := time.NewTicker(5 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case portal.events <- evt:
-					return EventHandlingResultQueued
-				case <-portal.deleted:
-					return EventHandlingResultIgnored
-				case <-ticker.C:
-					if isFirstBlocked {
-						zerolog.Ctx(ctx).Error().
-							Str("portal_id", string(portal.ID)).
-							Msg("Portal event channel is still full")
-					}
-				}
-			}
 		}
 	}
 }
 
 func (portal *Portal) eventLoop() {
+	var fullSince time.Time
 	for i := 0; ; i++ {
 		select {
 		case rawEvt := <-portal.events:
 			if rawEvt == nil {
 				return
 			}
-			if len(portal.events) == 0 && portal.eventsFull.CompareAndSwap(true, false) {
-				portal.Log.Info().Msg("Portal event channel is no longer full")
+			switch {
+			case fullSince.IsZero() && len(portal.events) == cap(portal.events):
+				fullSince = time.Now()
+				portal.Log.Warn().Msg("Portal event channel is full, queue will block")
+			case !fullSince.IsZero() && len(portal.events) == 0:
+				portal.Log.Info().
+					Stringer("duration", time.Since(fullSince)).
+					Msg("Portal event channel is no longer full")
+				fullSince = time.Time{}
 			}
 			if portal.Bridge.Config.AsyncEvents {
 				go portal.handleSingleEventWithDelayLogging(i, rawEvt)
