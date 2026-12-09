@@ -170,6 +170,7 @@ func (portal *Portal) markBackfillReadUpTo(ctx context.Context, source *UserLogi
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Time("read_up_to", resp.ReadUpTo).Msg("Failed to get read target after backfill")
 	} else if target != nil {
+		portal.saveLastRead(ctx, source, target.Timestamp)
 		err = dp.MarkRead(ctx, portal.MXID, target.MXID, time.Now())
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to mark room as read after backfill")
@@ -656,6 +657,7 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 	}
 	if markRead {
 		req.MarkReadBy = source.UserMXID
+		portal.saveLastRead(ctx, source, messages[len(messages)-1].Timestamp)
 	}
 	if portal.backgroundCtx.Err() != nil {
 		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not sending backfill messages")
@@ -780,6 +782,7 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 	if markRead && lastPart != "" {
 		dp := source.User.DoublePuppet(ctx)
 		if dp != nil {
+			portal.saveLastRead(ctx, source, messages[len(messages)-1].Timestamp)
 			err := dp.MarkRead(ctx, portal.MXID, lastPart, time.Now())
 			if err != nil {
 				zerolog.Ctx(ctx).Err(err).Msg("Failed to mark room as read after backfill")
