@@ -2774,7 +2774,7 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		log.Debug().Msg("Dropping event from deleted login")
 		return EventHandlingResultIgnored
 	}
-	if portal.MXID == "" {
+	if portal.MXID == "" && evtType != RemoteEventChatDelete {
 		mcp, ok := evt.(RemoteEventThatMayCreatePortal)
 		if !ok || !mcp.ShouldCreatePortal() || !portal.Bridge.Config.PortalCreateFilter.ShouldAllow(source.ID, portal.PortalKey) {
 			if infoChange, ok := evt.(RemoteChatInfoChange); ok && evtType == RemoteEventChatInfoChange && portal.ParentKey.ID != "" && portal.updateParentWithoutRoom(ctx, source, infoChange) {
@@ -4447,6 +4447,9 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 					log.Debug().Msg("Deleted own user portal row from database")
 				}
 			}
+			if portal.MXID == "" {
+				return EventHandlingResultSuccess
+			}
 			_, err = portal.sendStateWithIntentOrBot(
 				ctx,
 				source.User.DoublePuppet(ctx),
@@ -4464,7 +4467,7 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			}
 		}
 	}
-	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() && portal.RoomType == database.RoomTypeSpace {
+	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() {
 		children, err := portal.Bridge.GetChildPortals(ctx, portal.PortalKey)
 		if err != nil {
 			log.Err(err).Msg("Failed to fetch children to delete")
@@ -4493,6 +4496,9 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 	if err != nil {
 		log.Err(err).Msg("Failed to delete portal from database")
 		return EventHandlingResultFailed.WithError(err)
+	}
+	if portal.MXID == "" {
+		return EventHandlingResultSuccess
 	}
 	// The event context has likely been canceled by delete, so use a background context for the delete call
 	noCancelCtx := log.WithContext(portal.Bridge.BackgroundCtx)
