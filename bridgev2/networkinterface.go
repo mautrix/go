@@ -1310,6 +1310,11 @@ type RemotePostHandler interface {
 	PostHandle(ctx context.Context, portal *Portal)
 }
 
+type RemotePostHandlerWithResult interface {
+	RemoteEvent
+	PostHandleWithResult(ctx context.Context, portal *Portal, res EventHandlingResult) EventHandlingResult
+}
+
 type RemoteChatInfoChange interface {
 	RemoteEvent
 	GetChatInfoChange(ctx context.Context, portal *Portal) (*ChatInfoChange, error)

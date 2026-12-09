@@ -2778,10 +2778,7 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		mcp, ok := evt.(RemoteEventThatMayCreatePortal)
 		if !ok || !mcp.ShouldCreatePortal() || !portal.Bridge.Config.PortalCreateFilter.ShouldAllow(source.ID, portal.PortalKey) {
 			if infoChange, ok := evt.(RemoteChatInfoChange); ok && evtType == RemoteEventChatInfoChange && portal.ParentKey.ID != "" && portal.updateParentWithoutRoom(ctx, source, infoChange) {
-				if postHandler, ok := evt.(RemotePostHandler); ok {
-					postHandler.PostHandle(ctx, portal)
-				}
-				return EventHandlingResultSuccess
+				return portal.callPostHandler(ctx, evt, EventHandlingResultSuccess)
 			}
 			log.Debug().Msg("Dropping event as portal doesn't exist")
 			return EventHandlingResultIgnored
@@ -2803,15 +2800,11 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle)
 		if err != nil {
 			log.Err(err).Msg("Failed to create portal to handle event")
-			return EventHandlingResultFailed.WithError(err)
+			return portal.callPostHandler(ctx, evt, EventHandlingResultFailed.WithError(err))
 		}
 		if evtType == RemoteEventChatResync {
 			log.Debug().Msg("Not handling chat resync event further as portal was created by it")
-			postHandler, ok := evt.(RemotePostHandler)
-			if ok {
-				postHandler.PostHandle(ctx, portal)
-			}
-			return EventHandlingResultSuccess
+			return portal.callPostHandler(ctx, evt, EventHandlingResultSuccess)
 		}
 	}
 
@@ -2859,11 +2852,19 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 	default:
 		log.Warn().Msg("Got remote event with unknown type")
 	}
+	return portal.callPostHandler(ctx, evt, res)
+}
+
+func (portal *Portal) callPostHandler(ctx context.Context, evt RemoteEvent, res EventHandlingResult) EventHandlingResult {
+	postHandlerWithRes, ok := evt.(RemotePostHandlerWithResult)
+	if ok {
+		return postHandlerWithRes.PostHandleWithResult(ctx, portal, res)
+	}
 	postHandler, ok := evt.(RemotePostHandler)
 	if ok {
 		postHandler.PostHandle(ctx, portal)
 	}
-	return
+	return res
 }
 
 func (portal *Portal) ensureFunctionalMember(ctx context.Context, ghost *Ghost) {
