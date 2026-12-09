@@ -110,6 +110,8 @@ type Portal struct {
 	eventsLock sync.Mutex
 	eventIdx   int
 
+	channelFullLogged atomic.Int64
+
 	backfillLock             sync.Mutex
 	forwardBackfillLock      sync.Mutex
 	nextBackfillDoneCallback func(error)
@@ -386,7 +388,7 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		case <-portal.deleted:
 			return EventHandlingResultIgnored
 		default:
-			zerolog.Ctx(ctx).Error().
+			zerolog.Ctx(ctx).Warn().
 				Str("portal_id", string(portal.ID)).
 				Msg("Portal event channel is full, queue will block")
 			for {
@@ -395,10 +397,14 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 					return EventHandlingResultQueued
 				case <-portal.deleted:
 					return EventHandlingResultIgnored
-				case <-time.After(5 * time.Second):
-					zerolog.Ctx(ctx).Error().
-						Str("portal_id", string(portal.ID)).
-						Msg("Portal event channel is still full")
+				case <-time.After(1 * time.Minute):
+					prevLogAt := portal.channelFullLogged.Load()
+					now := time.Now().Unix()
+					if prevLogAt+55 < now && portal.channelFullLogged.CompareAndSwap(prevLogAt, now) {
+						zerolog.Ctx(ctx).Warn().
+							Str("portal_id", string(portal.ID)).
+							Msg("Portal event channel is still full")
+					}
 				}
 			}
 		}
