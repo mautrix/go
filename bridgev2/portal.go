@@ -4466,7 +4466,7 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			}
 		}
 	}
-	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() && portal.RoomType == database.RoomTypeSpace {
+	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() {
 		children, err := portal.Bridge.GetChildPortals(ctx, portal.PortalKey)
 		if err != nil {
 			log.Err(err).Msg("Failed to fetch children to delete")
@@ -4497,7 +4497,6 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		return EventHandlingResultFailed.WithError(err)
 	}
 	if portal.MXID == "" {
-		log.Debug().Msg("Deleted portal without room after remote chat delete event")
 		return EventHandlingResultSuccess
 	}
 	// The event context has likely been canceled by delete, so use a background context for the delete call
