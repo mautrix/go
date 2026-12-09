@@ -2768,7 +2768,8 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		log.Debug().Msg("Dropping event from deleted login")
 		return EventHandlingResultIgnored
 	}
-	if portal.MXID == "" {
+	_, isChildDelete := evt.(*childDeleteProxy)
+	if portal.MXID == "" && !isChildDelete {
 		mcp, ok := evt.(RemoteEventThatMayCreatePortal)
 		if !ok || !mcp.ShouldCreatePortal() || !portal.Bridge.Config.PortalCreateFilter.ShouldAllow(source.ID, portal.PortalKey) {
 			if infoChange, ok := evt.(RemoteChatInfoChange); ok && evtType == RemoteEventChatInfoChange && portal.ParentKey.ID != "" && portal.updateParentWithoutRoom(ctx, source, infoChange) {
@@ -4439,6 +4440,9 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 				} else {
 					log.Debug().Msg("Deleted own user portal row from database")
 				}
+			}
+			if portal.MXID == "" {
+				return EventHandlingResultSuccess
 			}
 			_, err = portal.sendStateWithIntentOrBot(
 				ctx,
