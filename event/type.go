@@ -114,7 +114,8 @@ func (et *Type) GuessClass() TypeClass {
 		StatePinnedEvents.Type, StateTombstone.Type, StateEncryption.Type, StateBridge.Type, StateHalfShotBridge.Type,
 		StateSpaceParent.Type, StateSpaceChild.Type, StatePolicyRoom.Type, StatePolicyServer.Type, StatePolicyUser.Type,
 		StateElementFunctionalMembers.Type, StateBeeperRoomFeatures.Type, StateBeeperDisappearingTimer.Type,
-		StateMSC4391BotCommand.Type, StateRoomPolicy.Type, StateImagePack.Type, StateUnstableImagePack.Type:
+		StateMSC4391BotCommand.Type, StateRoomPolicy.Type, StateImagePack.Type, StateUnstableImagePack.Type,
+		StateRTCSlot.Type:
 		return StateEventType
 	case EphemeralEventReceipt.Type, EphemeralEventTyping.Type, EphemeralEventPresence.Type:
 		return EphemeralEventType
@@ -131,10 +132,12 @@ func (et *Type) GuessClass() TypeClass {
 		CallInvite.Type, CallCandidates.Type, CallAnswer.Type, CallReject.Type, CallSelectAnswer.Type,
 		CallNegotiate.Type, CallHangup.Type, BeeperMessageStatus.Type, EventUnstablePollStart.Type, EventUnstablePollResponse.Type,
 		EventUnstablePollEnd.Type, BeeperTranscription.Type, BeeperViewLimitedMediaUpdate.Type,
-		BeeperDeleteChat.Type, BeeperBlockUser.Type, BeeperAcceptMessageRequest.Type:
+		BeeperDeleteChat.Type, BeeperBlockUser.Type, BeeperAcceptMessageRequest.Type,
+		EventRTCMember.Type, EventUnstableRTCInvite.Type, EventUnstableRTCDecline.Type:
 		return MessageEventType
 	case ToDeviceRoomKey.Type, ToDeviceRoomKeyRequest.Type, ToDeviceForwardedRoomKey.Type, ToDeviceRoomKeyWithheld.Type,
-		ToDeviceBeeperRoomKeyAck.Type, ToDeviceBeeperStreamSubscribe.Type, ToDeviceBeeperStreamUpdate.Type:
+		ToDeviceBeeperRoomKeyAck.Type, ToDeviceBeeperStreamSubscribe.Type, ToDeviceBeeperStreamUpdate.Type,
+		ToDeviceRTCEncryptionKey.Type:
 		return ToDeviceEventType
 	default:
 		return UnknownEventType
@@ -214,6 +217,8 @@ var (
 	StateBeeperRoomFeatures       = Type{"com.beeper.room_features", StateEventType}
 	StateBeeperDisappearingTimer  = Type{"com.beeper.disappearing_timer", StateEventType}
 	StateMSC4391BotCommand        = Type{"org.matrix.msc4391.command_description", StateEventType}
+
+	StateRTCSlot = Type{"m.rtc.slot", StateEventType}
 )
 
 // Message events
@@ -223,6 +228,10 @@ var (
 	EventEncrypted = Type{"m.room.encrypted", MessageEventType}
 	EventReaction  = Type{"m.reaction", MessageEventType}
 	EventSticker   = Type{"m.sticker", MessageEventType}
+
+	EventRTCMember          = Type{"m.rtc.member", MessageEventType}
+	EventUnstableRTCInvite  = Type{"org.matrix.msc4075.rtc.notification", MessageEventType}
+	EventUnstableRTCDecline = Type{"org.matrix.msc4310.rtc.decline", MessageEventType}
 
 	InRoomVerificationReady  = Type{"m.key.verification.ready", MessageEventType}
 	InRoomVerificationStart  = Type{"m.key.verification.start", MessageEventType}
@@ -315,4 +324,6 @@ var (
 	ToDeviceBeeperRoomKeyAck      = Type{"com.beeper.room_key.ack", ToDeviceEventType}
 	ToDeviceBeeperStreamSubscribe = Type{"com.beeper.stream.subscribe", ToDeviceEventType}
 	ToDeviceBeeperStreamUpdate    = Type{"com.beeper.stream.update", ToDeviceEventType}
+
+	ToDeviceRTCEncryptionKey = Type{"m.rtc.encryption_key", ToDeviceEventType}
 )
