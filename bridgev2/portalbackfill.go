@@ -592,11 +592,14 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 			MessageID:     msg.ID,
 			MessagePartID: *reaction.TargetPart,
 			SenderID:      reaction.Sender.Sender,
+			SenderMXID:    reactionIntent.GetMXID(),
 			EmojiID:       reaction.EmojiID,
 			MXID:          reactionMXID,
 			Timestamp:     reaction.Timestamp,
-			Emoji:         reaction.Emoji,
 			Metadata:      reaction.DBMetadata,
+		}
+		if reaction.EmojiID == "" {
+			dbReaction.Emoji = reaction.Emoji
 		}
 		out.Events = append(out.Events, &event.Event{
 			Sender:    reactionIntent.GetMXID(),
