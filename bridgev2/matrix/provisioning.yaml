@@ -204,8 +204,7 @@ paths:
         and the existing login is kept when the process completes or is cancelled.
 
         If a challenge process is already running for the login and was started with a subset of
-        the caller's client capabilities, its current step is returned. Otherwise it's cancelled and
-        a new process is started.
+        the caller's client capabilities, its current step is returned. Otherwise a new process is started.
       operationId: startLoginChallenge
       parameters:
       - name: login_id

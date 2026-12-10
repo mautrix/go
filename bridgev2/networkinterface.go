@@ -484,7 +484,8 @@ type NetworkAPIWithUserID interface {
 type ChallengeProvidingNetworkAPI interface {
 	NetworkAPI
 	// Challenge returns a login process for resolving the pending challenge, or nil if there isn't one.
-	// It must not do network requests if no challenge is pending.
+	// It's called on every challenge request, including when an existing process is reused and the new one
+	// is cancelled right away, so it must be cheap and must not invalidate other processes.
 	//
 	// The process must not create a new login or log out the existing one, even if it's cancelled.
 	// When the challenge is resolved, the final step must be a complete step with this login's ID.

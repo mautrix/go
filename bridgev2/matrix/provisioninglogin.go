@@ -185,9 +185,6 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 		respondWithLoginError(w, err, "Internal error creating challenge process")
 		return
 	} else if process == nil {
-		if existing := prov.findChallengeLogin(userLogin.ID); existing != nil {
-			prov.deleteLogin(existing, nil, true, bridgev2.ErrLoginCancelled)
-		}
 		ErrNoPendingChallenge.Write(w)
 		return
 	}
@@ -206,8 +203,6 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 		provLogin.CancelCtx()
 		prov.respondWithExistingChallenge(w, r, existing)
 		return
-	} else if existing != nil {
-		prov.deleteLogin(existing, nil, true, bridgev2.ErrLoginCancelled)
 	}
 	prov.startLogin(w, r, provLogin)
 }
