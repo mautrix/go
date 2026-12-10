@@ -179,31 +179,35 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 		ErrNoPendingChallenge.Write(w)
 		return
 	}
-	if existing := prov.findChallengeLogin(userLogin.ID); existing != nil {
-		prov.respondWithExistingChallenge(w, r, existing)
-		return
-	}
 	process, err := challengeable.Challenge(r.Context())
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to create challenge process")
 		respondWithLoginError(w, err, "Internal error creating challenge process")
 		return
 	} else if process == nil {
+		if existing := prov.findChallengeLogin(userLogin.ID); existing != nil {
+			prov.deleteLogin(existing, nil, true, bridgev2.ErrLoginCancelled)
+		}
 		ErrNoPendingChallenge.Write(w)
 		return
 	}
 	provLogin := newProvLogin(prov, prov.GetUser(r), process, clientCaps, nil, userLogin.ID)
 	prov.loginsLock.Lock()
 	existing := prov.findChallengeLoginLocked(userLogin.ID)
-	if existing == nil {
+	reuse := existing != nil && !slices.ContainsFunc(existing.ClientCapabilities, func(capability bridgev2.ClientCapability) bool {
+		return !clientCaps.Has(capability)
+	})
+	if !reuse {
 		prov.logins[provLogin.ID] = provLogin
 	}
 	prov.loginsLock.Unlock()
-	if existing != nil {
+	if reuse {
 		process.Cancel()
 		provLogin.CancelCtx()
 		prov.respondWithExistingChallenge(w, r, existing)
 		return
+	} else if existing != nil {
+		prov.deleteLogin(existing, nil, true, bridgev2.ErrLoginCancelled)
 	}
 	prov.startLogin(w, r, provLogin)
 }

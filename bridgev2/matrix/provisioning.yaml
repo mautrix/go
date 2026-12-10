@@ -203,7 +203,9 @@ paths:
         `info.challenge` set to `true`. The returned steps are handled the same way as normal login steps,
         and the existing login is kept when the process completes or is cancelled.
 
-        If a challenge process is already running for the login, its current step is returned.
+        If a challenge process is already running for the login and was started with a subset of
+        the caller's client capabilities, its current step is returned. Otherwise it's cancelled and
+        a new process is started.
       operationId: startLoginChallenge
       parameters:
       - name: login_id
@@ -212,6 +214,20 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/UserLoginID'
+      - name: client_http
+        in: query
+        description: Same as `client_http` in `/v4/login/start/{flowID}`.
+        required: false
+        schema:
+          type: number
+          enum: [1]
+      - name: client_websocket
+        in: query
+        description: Same as `client_websocket` in `/v4/login/start/{flowID}`.
+        required: false
+        schema:
+          type: number
+          enum: [2]
       requestBody:
         required: false
         content:
@@ -228,10 +244,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoginStep'
+        400:
+          description: The `login_id` parameter is missing (`FI.MAU.NOT_LOGGED_IN`).
         401:
           $ref: '#/components/responses/Unauthorized'
         404:
-          description: The login doesn't exist or has no pending challenge (`FI.MAU.BRIDGE.NO_PENDING_CHALLENGE`).
+          description: |
+            The login doesn't exist or doesn't belong to the user (`M_NOT_FOUND`),
+            or it has no pending challenge (`FI.MAU.BRIDGE.NO_PENDING_CHALLENGE`).
         500:
           $ref: '#/components/responses/InternalError'
       security:
