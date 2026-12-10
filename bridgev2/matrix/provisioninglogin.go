@@ -190,15 +190,12 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 	}
 	provLogin := newProvLogin(prov, prov.GetUser(r), process, clientCaps, nil, userLogin.ID)
 	prov.loginsLock.Lock()
-	existing := prov.findChallengeLoginLocked(userLogin.ID)
-	reuse := existing != nil && !slices.ContainsFunc(existing.ClientCapabilities, func(capability bridgev2.ClientCapability) bool {
-		return !clientCaps.Has(capability)
-	})
-	if !reuse {
+	existing := prov.findChallengeLoginLocked(userLogin.ID, clientCaps)
+	if existing == nil {
 		prov.logins[provLogin.ID] = provLogin
 	}
 	prov.loginsLock.Unlock()
-	if reuse {
+	if existing != nil {
 		process.Cancel()
 		provLogin.CancelCtx()
 		prov.respondWithExistingChallenge(w, r, existing)
@@ -207,15 +204,11 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 	prov.startLogin(w, r, provLogin)
 }
 
-func (prov *ProvisioningAPI) findChallengeLogin(loginID networkid.UserLoginID) *ProvLogin {
-	prov.loginsLock.RLock()
-	defer prov.loginsLock.RUnlock()
-	return prov.findChallengeLoginLocked(loginID)
-}
-
-func (prov *ProvisioningAPI) findChallengeLoginLocked(loginID networkid.UserLoginID) *ProvLogin {
+func (prov *ProvisioningAPI) findChallengeLoginLocked(loginID networkid.UserLoginID, clientCaps bridgev2.ClientCapabilities) *ProvLogin {
 	for _, login := range prov.logins {
-		if login.challengeFor == loginID && login.Ctx.Err() == nil {
+		if login.challengeFor == loginID && login.Ctx.Err() == nil && !slices.ContainsFunc(login.ClientCapabilities, func(capability bridgev2.ClientCapability) bool {
+			return !clientCaps.Has(capability)
+		}) {
 			return login
 		}
 	}
