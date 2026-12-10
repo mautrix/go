@@ -83,6 +83,7 @@ const (
 	getLastNonFakeMessagePartAtOrBeforeTimeQuery                = getMessageBaseQuery + `WHERE bridge_id = $1 AND room_id=$2 AND room_receiver=$3 AND timestamp<=$4 AND mxid NOT LIKE '~fake:%' ORDER BY timestamp DESC, id DESC, part_id DESC LIMIT 1`
 	getLastNonFakeMessagePartAtOrBeforeTimeExcludingSenderQuery = getMessageBaseQuery + `WHERE bridge_id=$1 AND room_id=$2 AND room_receiver=$3 AND timestamp<=$4 AND sender_id<>$5 AND mxid NOT LIKE '~fake:%' ORDER BY timestamp DESC, id DESC, part_id DESC LIMIT 1`
 	getFirstNonFakeMessagePartAfterTimeQuery                    = getMessageBaseQuery + `WHERE bridge_id = $1 AND room_id=$2 AND room_receiver=$3 AND timestamp>$4 AND mxid NOT LIKE '~fake:%' ORDER BY timestamp ASC, id ASC, part_id ASC LIMIT 1`
+	getLastNonThreadMessagePartAtOrBeforeTimeQuery              = getMessageBaseQuery + `WHERE bridge_id = $1 AND room_id=$2 AND room_receiver=$3 AND thread_root_id IS NULL AND timestamp<=$4 ORDER BY timestamp DESC, id DESC, part_id DESC LIMIT 1`
 	getLastMessagePartAtOrBeforeTimeInThreadQuery               = getMessageBaseQuery + `WHERE bridge_id = $1 AND room_id=$2 AND room_receiver=$3 AND rowid IN (` + messageInThreadRowIDs + `) AND timestamp<=$5 ORDER BY timestamp DESC, id DESC, part_id DESC LIMIT 1`
 	getLastNonFakeMessagePartAtOrBeforeTimeInThreadQuery        = getMessageBaseQuery + `WHERE bridge_id = $1 AND room_id=$2 AND room_receiver=$3 AND rowid IN (` + messageInThreadRowIDs + `) AND timestamp<=$5 AND mxid NOT LIKE '~fake:%' ORDER BY timestamp DESC, id DESC, part_id DESC LIMIT 1`
 
@@ -155,6 +156,10 @@ func (mq *MessageQuery) GetFirstOrSpecificPartByID(ctx context.Context, receiver
 
 func (mq *MessageQuery) GetLastPartAtOrBeforeTime(ctx context.Context, portal networkid.PortalKey, maxTS time.Time) (*Message, error) {
 	return mq.QueryOne(ctx, getLastMessagePartAtOrBeforeTimeQuery, mq.BridgeID, portal.ID, portal.Receiver, maxTS.UnixNano())
+}
+
+func (mq *MessageQuery) GetLastNonThreadPartAtOrBeforeTime(ctx context.Context, portal networkid.PortalKey, maxTS time.Time) (*Message, error) {
+	return mq.QueryOne(ctx, getLastNonThreadMessagePartAtOrBeforeTimeQuery, mq.BridgeID, portal.ID, portal.Receiver, maxTS.UnixNano())
 }
 
 func (mq *MessageQuery) GetLastPartAtOrBeforeTimeInThread(ctx context.Context, portal networkid.PortalKey, threadRoot networkid.MessageID, maxTS time.Time) (*Message, error) {
