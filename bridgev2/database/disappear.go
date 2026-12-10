@@ -9,6 +9,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"go.mau.fi/util/dbutil"
@@ -125,9 +126,37 @@ const (
 	`
 )
 
+var disappearingMessageMassPutBuilder = dbutil.NewMassInsertBuilder[*DisappearingMessage, [1]any](
+	upsertDisappearingMessageQuery,
+	"($1, $%d, $%d, $%d, $%d, $%d, $%d)",
+)
+
+// 500 rows * 6 dynamic params + 1 static = 3,001 params (well under SQLite's 32,766 limit).
+const disappearingMessageMassPutBatchSize = 500
+
 func (dmq *DisappearingMessageQuery) Put(ctx context.Context, dm *DisappearingMessage) error {
 	ensureBridgeIDMatches(&dm.BridgeID, dmq.BridgeID)
 	return dmq.Exec(ctx, upsertDisappearingMessageQuery, dm.sqlVariables()...)
+}
+
+func (dmq *DisappearingMessageQuery) MassPut(ctx context.Context, dms []*DisappearingMessage) error {
+	if len(dms) == 0 {
+		return nil
+	} else if len(dms) == 1 {
+		return dmq.Put(ctx, dms[0])
+	}
+	return dmq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
+		for chunk := range slices.Chunk(dms, disappearingMessageMassPutBatchSize) {
+			for _, dm := range chunk {
+				ensureBridgeIDMatches(&dm.BridgeID, dmq.BridgeID)
+			}
+			query, params := disappearingMessageMassPutBuilder.Build([1]any{dmq.BridgeID}, chunk)
+			if err := dmq.Exec(ctx, query, params...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (dmq *DisappearingMessageQuery) StartAllBefore(ctx context.Context, roomID id.RoomID, beforeTS time.Time) ([]*DisappearingMessage, error) {
@@ -158,6 +187,10 @@ func (d *DisappearingMessage) Scan(row dbutil.Scannable) (*DisappearingMessage, 
 	}
 	d.Timestamp = time.Unix(0, timestamp)
 	return d, nil
+}
+
+func (d *DisappearingMessage) GetMassInsertValues() [6]any {
+	return [6]any{d.RoomID, d.EventID, d.Timestamp.UnixNano(), d.Type, d.Timer, dbutil.ConvertedPtr(d.DisappearAt, time.Time.UnixNano)}
 }
 
 func (d *DisappearingMessage) sqlVariables() []any {

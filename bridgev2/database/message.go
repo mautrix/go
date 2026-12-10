@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -210,9 +211,61 @@ func (mq *MessageQuery) IterPortalMessages(ctx context.Context, portal networkid
 	return mq.QueryManyIter(ctx, getAllMessagesInPortalOldestFirst, mq.BridgeID, portal.ID, portal.Receiver)
 }
 
+var messageMassInsertBuilder = dbutil.NewMassInsertBuilder[*Message, [1]any](
+	insertMessageQuery,
+	"($1, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
+)
+
+// 500 rows * 15 dynamic params + 1 static = 7,501 params (well under SQLite's 32,766 limit).
+const messageMassInsertBatchSize = 500
+
 func (mq *MessageQuery) Insert(ctx context.Context, msg *Message) error {
 	ensureBridgeIDMatches(&msg.BridgeID, mq.BridgeID)
 	return mq.GetDB().QueryRow(ctx, insertMessageQuery, msg.ensureHasMetadata(mq.MetaType).sqlVariables()...).Scan(&msg.RowID)
+}
+
+func (mq *MessageQuery) MassInsert(ctx context.Context, msgs []*Message) error {
+	if len(msgs) == 0 {
+		return nil
+	} else if len(msgs) == 1 {
+		return mq.Insert(ctx, msgs[0])
+	}
+	return mq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
+		for chunk := range slices.Chunk(msgs, messageMassInsertBatchSize) {
+			for _, msg := range chunk {
+				ensureBridgeIDMatches(&msg.BridgeID, mq.BridgeID)
+				msg.ensureHasMetadata(mq.MetaType)
+			}
+			query, params := messageMassInsertBuilder.Build([1]any{mq.BridgeID}, chunk)
+			rows, err := mq.GetDB().Query(ctx, query, params...)
+			if err != nil {
+				return err
+			}
+			i := 0
+			for rows.Next() {
+				if i >= len(chunk) {
+					_ = rows.Close()
+					return fmt.Errorf("mass insert returned more rowids than inserted messages (%d)", len(chunk))
+				}
+				if err := rows.Scan(&chunk[i].RowID); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				i++
+			}
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if i != len(chunk) {
+				return fmt.Errorf("mass insert returned %d rowids for %d messages", i, len(chunk))
+			}
+		}
+		return nil
+	})
 }
 
 func (mq *MessageQuery) Update(ctx context.Context, msg *Message) error {
@@ -344,6 +397,15 @@ func (m *Message) ensureHasMetadata(metaType MetaTypeCreator) *Message {
 		m.Metadata = metaType()
 	}
 	return m
+}
+
+func (m *Message) GetMassInsertValues() [15]any {
+	return [15]any{
+		m.ID, m.PartID, m.MXID, m.Room.ID, m.Room.Receiver, m.SenderID, m.SenderMXID,
+		m.Timestamp.UnixNano(), m.EditCount, m.IsDoublePuppeted, dbutil.StrPtr(m.ThreadRoot),
+		dbutil.StrPtr(m.ReplyTo.MessageID), m.ReplyTo.PartID, dbutil.StrPtr(m.SendTxnID),
+		dbutil.JSON{Data: m.Metadata},
+	}
 }
 
 func (m *Message) sqlVariables() []any {
