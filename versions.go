@@ -71,6 +71,8 @@ var (
 	FeatureUnstableReplaceProfile     = UnstableFeature{UnstableFlag: "com.beeper.msc4437"}
 	FeatureStableReplaceProfile       = UnstableFeature{UnstableFlag: "com.beeper.msc4437.stable"}
 	FeatureFullyReadBackward          = UnstableFeature{UnstableFlag: "com.beeper.msc4446"}
+	FeatureUnstableDelayedEvents      = UnstableFeature{UnstableFlag: "org.matrix.msc4140"}
+	FeatureStableDelayedEvents        = UnstableFeature{UnstableFlag: "org.matrix.msc4140.stable" /*, SpecVersion: SpecV20*/}
 	FeatureUnstableMatrixRTC          = UnstableFeature{UnstableFlag: "org.matrix.msc4143"}
 	FeatureStableMatrixRTC            = UnstableFeature{UnstableFlag: "org.matrix.msc4143.stable" /*, SpecVersion: SpecV20*/}
 	FeatureUnstablePersistURLPreviews = UnstableFeature{UnstableFlag: "uk.timedout.msc4586"}
