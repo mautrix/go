@@ -3186,6 +3186,10 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	if textContent.FormattedBody != "" && len(textContent.Body) > 500 {
 		textContent.Body = truncateMessageText(textContent.Body, 500, false) + "[...]"
 	}
+	previews := len(textContent.BeeperLinkPreviews)
+	for len(textContent.BeeperLinkPreviews) > 0 && messageContentSize(content, msg) > limit {
+		textContent.BeeperLinkPreviews = textContent.BeeperLinkPreviews[:len(textContent.BeeperLinkPreviews)-1]
+	}
 	if excess := messageContentSize(content, msg) - limit; excess > 0 {
 		if textContent.FormattedBody != "" {
 			textContent.FormattedBody = cutOffMessageText(textContent.FormattedBody, excess, "<br><em>[long message cut off]</em>", true)
@@ -3196,7 +3200,8 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	newSize := messageContentSize(content, msg)
 	evt := zerolog.Ctx(ctx).Warn().
 		Int("original_size", origSize).
-		Int("new_size", newSize)
+		Int("new_size", newSize).
+		Int("dropped_link_previews", previews-len(textContent.BeeperLinkPreviews))
 	if newSize > limit {
 		evt = evt.
 			Int("limit", limit).
