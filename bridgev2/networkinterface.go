@@ -476,6 +476,21 @@ type NetworkAPIWithUserID interface {
 	GetUserID() networkid.UserID
 }
 
+// ChallengeProvidingNetworkAPI is an optional interface for network clients where the remote network
+// can ask the user to complete an interactive check (e.g. a captcha) on an existing login.
+//
+// Connectors that implement this should set [status.InfoKeyChallenge] in their bridge state while
+// a challenge is pending, so that clients know to call the challenge provisioning endpoint.
+type ChallengeProvidingNetworkAPI interface {
+	NetworkAPI
+	// Challenge returns a login process for resolving the pending challenge, or nil if there isn't one.
+	// It must not do network requests if no challenge is pending.
+	//
+	// The process must not create a new login or log out the existing one, even if it's cancelled.
+	// When the challenge is resolved, the final step must be a complete step with this login's ID.
+	Challenge(ctx context.Context) (LoginProcess, error)
+}
+
 type ConnectBackgroundParams struct {
 	// RawData is the raw data in the push that triggered the background connection.
 	RawData jsontext.Value

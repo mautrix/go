@@ -193,6 +193,49 @@ paths:
           $ref: '#/components/responses/InternalError'
       security:
       - matrix_auth: [ ]
+  /v4/login/challenge:
+    post:
+      tags: [ auth ]
+      summary: Start resolving a challenge on an existing login.
+      description: |
+        This endpoint starts a login process for completing a check that the remote network asked for
+        on an existing login, e.g. a captcha. Clients should call it when the login's bridge state has
+        `info.challenge` set to `true`. The returned steps are handled the same way as normal login steps,
+        and the existing login is kept when the process completes or is cancelled.
+
+        If a challenge process is already running for the login, its current step is returned.
+      operationId: startLoginChallenge
+      parameters:
+      - name: login_id
+        in: query
+        description: The existing login ID that has a pending challenge.
+        required: true
+        schema:
+          $ref: '#/components/schemas/UserLoginID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                client_capabilities:
+                  $ref: '#/components/schemas/ClientCapabilities'
+      responses:
+        200:
+          description: Challenge process started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginStep'
+        401:
+          $ref: '#/components/responses/Unauthorized'
+        404:
+          description: The login doesn't exist or has no pending challenge (`FI.MAU.BRIDGE.NO_PENDING_CHALLENGE`).
+        500:
+          $ref: '#/components/responses/InternalError'
+      security:
+      - matrix_auth: [ ]
   /v4/login/step/{loginProcessID}/{stepID}/user_input:
     post:
       tags: [ auth ]
