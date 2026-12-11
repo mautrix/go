@@ -1552,14 +1552,13 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	if evt.Content != nil && evt.Content.BeeperDisappearingTimer != nil {
 		pending.disappearSetting = database.DisappearingSettingFromEvent(evt.Content.BeeperDisappearingTimer)
 	}
+	timeoutCfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts
 	evt.Portal.outgoingMessagesLock.Lock()
 	evt.Portal.outgoingMessages[txnID] = pending
 	evt.pendingSaves = append(evt.pendingSaves, pending)
-	if !evt.Portal.outgoingTimeoutLoopRunning {
-		if cfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts; cfg != nil {
-			evt.Portal.outgoingTimeoutLoopRunning = true
-			go evt.Portal.pendingMessageTimeoutLoop(evt.Portal.Log.WithContext(evt.Portal.backgroundCtx), cfg)
-		}
+	if timeoutCfg != nil && !evt.Portal.outgoingTimeoutLoopRunning {
+		evt.Portal.outgoingTimeoutLoopRunning = true
+		go evt.Portal.pendingMessageTimeoutLoop(evt.Portal.Log.WithContext(evt.Portal.backgroundCtx), timeoutCfg)
 	}
 	evt.Portal.outgoingMessagesLock.Unlock()
 }
