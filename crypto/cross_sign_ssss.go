@@ -66,6 +66,10 @@ func (mach *OlmMachine) GenerateAndUploadCrossSigningKeysWithPassword(ctx contex
 				Type:    mautrix.AuthTypePassword,
 				Session: uiResp.Session,
 			},
+			Identifier: mautrix.UserIdentifier{
+				Type: mautrix.IdentifierTypeUser,
+				User: mach.Client.UserID.String(),
+			},
 			User:     mach.Client.UserID.String(),
 			Password: userPassword,
 		}

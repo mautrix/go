@@ -127,9 +127,10 @@ type ReqUIAuthFallback struct {
 
 type ReqUIAuthLogin struct {
 	BaseAuthData
-	User     string `json:"user,omitempty"`
-	Password string `json:"password,omitempty"`
-	Token    string `json:"token,omitempty"`
+	Identifier UserIdentifier `json:"identifier,omitzero"`
+	User       string         `json:"user,omitempty"`
+	Password   string         `json:"password,omitempty"`
+	Token      string         `json:"token,omitempty"`
 }
 
 // ReqCreateRoom is the JSON request for https://spec.matrix.org/v1.2/client-server-api/#post_matrixclientv3createroom
