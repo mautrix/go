@@ -91,8 +91,9 @@ type Portal struct {
 	typingUpdaterRunning  bool
 	lastMatrixTyping      time.Time
 
-	outgoingMessages     map[networkid.TransactionID]*outgoingMessage
-	outgoingMessagesLock sync.Mutex
+	outgoingMessages           map[networkid.TransactionID]*outgoingMessage
+	outgoingMessagesLock       sync.Mutex
+	outgoingTimeoutLoopRunning bool
 
 	roomCreateLock   sync.Mutex
 	cancelRoomCreate atomic.Pointer[context.CancelFunc]
@@ -107,8 +108,9 @@ type Portal struct {
 	events         chan portalEvent
 	eventsSendLock sync.RWMutex
 
-	eventsLock sync.Mutex
-	eventIdx   int
+	eventsLock       sync.Mutex
+	eventIdx         int
+	eventLoopRunning bool
 
 	channelFullLogged atomic.Int64
 
@@ -180,12 +182,8 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 		}
 	}
 	portal.updateLogger()
-	if cfg := br.Network.GetCapabilities().OutgoingMessageTimeouts; cfg != nil {
-		go portal.pendingMessageTimeoutLoop(portal.Log.WithContext(portal.backgroundCtx), cfg)
-	}
 	if br.Config.PortalEventBuffer != 0 {
 		portal.events = make(chan portalEvent, br.Config.PortalEventBuffer)
-		go portal.eventLoop()
 	}
 	return portal, nil
 }
@@ -384,6 +382,7 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		}
 		select {
 		case portal.events <- evt:
+			portal.startEventLoop()
 			return EventHandlingResultQueued
 		case <-portal.deleted:
 			return EventHandlingResultIgnored
@@ -394,6 +393,7 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 			for {
 				select {
 				case portal.events <- evt:
+					portal.startEventLoop()
 					return EventHandlingResultQueued
 				case <-portal.deleted:
 					return EventHandlingResultIgnored
@@ -411,20 +411,38 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 	}
 }
 
+func (portal *Portal) startEventLoop() {
+	portal.eventsLock.Lock()
+	defer portal.eventsLock.Unlock()
+	if !portal.eventLoopRunning {
+		portal.eventLoopRunning = true
+		go portal.eventLoop()
+	}
+}
+
 func (portal *Portal) eventLoop() {
-	for i := 0; ; i++ {
+	for {
 		select {
 		case rawEvt := <-portal.events:
 			if rawEvt == nil {
 				return
 			}
+			portal.eventIdx++
 			if portal.Bridge.Config.AsyncEvents {
-				go portal.handleSingleEventWithDelayLogging(i, rawEvt)
+				go portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
 			} else {
-				portal.handleSingleEventWithDelayLogging(i, rawEvt)
+				portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
 			}
 		case <-portal.deleted:
 			return
+		default:
+			portal.eventsLock.Lock()
+			if len(portal.events) == 0 {
+				portal.eventLoopRunning = false
+				portal.eventsLock.Unlock()
+				return
+			}
+			portal.eventsLock.Unlock()
 		}
 	}
 }
@@ -1537,6 +1555,12 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	evt.Portal.outgoingMessagesLock.Lock()
 	evt.Portal.outgoingMessages[txnID] = pending
 	evt.pendingSaves = append(evt.pendingSaves, pending)
+	if !evt.Portal.outgoingTimeoutLoopRunning {
+		if cfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts; cfg != nil {
+			evt.Portal.outgoingTimeoutLoopRunning = true
+			go evt.Portal.pendingMessageTimeoutLoop(evt.Portal.Log.WithContext(evt.Portal.backgroundCtx), cfg)
+		}
+	}
 	evt.Portal.outgoingMessagesLock.Unlock()
 }
 
@@ -1592,7 +1616,9 @@ func (portal *Portal) pendingMessageTimeoutLoop(ctx context.Context, cfg *Outgoi
 	for {
 		select {
 		case <-ticker.C:
-			portal.checkPendingMessages(ctx, cfg)
+			if !portal.checkPendingMessages(ctx, cfg) {
+				return
+			}
 		case <-ctx.Done():
 			return
 		}
@@ -1610,10 +1636,10 @@ func (portal *Portal) isOutgoingMessagePending(mxid id.EventID) bool {
 	return false
 }
 
-func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) {
+func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) (stillPending bool) {
 	if login := portal.Bridge.GetCachedUserLoginByID(portal.Receiver); login != nil {
 		if suppressor, ok := login.Client.(OutgoingTimeoutSuppressingNetworkAPI); ok && suppressor.SuppressOutgoingTimeouts() {
-			return
+			return true
 		}
 	}
 	portal.outgoingMessagesLock.Lock()
@@ -1626,9 +1652,15 @@ func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTim
 			} else if cfg.NoAckTimeout > 0 && time.Since(msg.db.Timestamp) > cfg.NoAckTimeout {
 				msg.timeouted = true
 				portal.sendErrorStatus(ctx, msg.evt, ErrRemoteAckTimeout.WithMessage(cfg.NoAckMessage))
+			} else {
+				stillPending = true
 			}
 		}
 	}
+	if !stillPending {
+		portal.outgoingTimeoutLoopRunning = false
+	}
+	return
 }
 
 func (portal *Portal) handleMatrixEdit(
