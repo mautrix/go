@@ -46,6 +46,22 @@ type matrixAuthCacheEntry struct {
 	UserID  id.UserID
 }
 
+type viewingChatDevice struct {
+	portal   *bridgev2.Portal
+	openedAt time.Time
+	timer    *time.Timer
+}
+
+type viewingChat struct {
+	lock    sync.Mutex
+	removed bool
+	client  bridgev2.NetworkAPI
+	current *bridgev2.Portal
+	devices map[id.DeviceID]*viewingChatDevice
+}
+
+const viewingChatTimeout = 1 * time.Minute
+
 type completedLoginData struct {
 	userLoginID  networkid.UserLoginID
 	userID       id.UserID
@@ -72,6 +88,9 @@ type ProvisioningAPI struct {
 
 	matrixAuthCache     map[string]matrixAuthCacheEntry
 	matrixAuthCacheLock sync.Mutex
+
+	viewingChats     map[networkid.UserLoginID]*viewingChat
+	viewingChatsLock sync.Mutex
 
 	// GetAuthFromRequest is a custom function for getting the auth token from
 	// the request if the Authorization header is not present.
@@ -128,6 +147,7 @@ func inputRequestIDMiddleware(header string) exhttp.Middleware {
 
 func (prov *ProvisioningAPI) Init() {
 	prov.matrixAuthCache = make(map[string]matrixAuthCacheEntry)
+	prov.viewingChats = make(map[networkid.UserLoginID]*viewingChat)
 	prov.logins = make(map[string]*ProvLogin)
 	prov.completedLogins = make(map[string]*completedLoginData)
 	prov.completedLoginsRotatedAt = time.Now()
@@ -155,6 +175,8 @@ func (prov *ProvisioningAPI) Init() {
 	prov.Router.HandleFunc("POST /v3/create_group/{type}", prov.PostCreateGroup)
 	prov.Router.HandleFunc("POST /v3/profile", prov.PostUpdateProfile)
 	prov.Router.HandleFunc("POST /v3/backfill/{roomID}", prov.PostPaginate)
+	prov.Router.HandleFunc("POST /v3/viewing_chat/{roomID}", prov.PostViewingChat)
+	prov.Router.HandleFunc("DELETE /v3/viewing_chat/{roomID}", prov.DeleteViewingChat)
 	prov.Router.HandleFunc("POST /v3/view_limited_media/{eventID}", prov.PostViewLimitedMedia)
 	prov.Router.HandleFunc("GET /v3/poll_results/{eventID}", prov.GetPollResults)
 	prov.Router.HandleFunc("GET /v3/image_pack/import", prov.ImportImagePack)
@@ -649,6 +671,186 @@ func (prov *ProvisioningAPI) PostUpdateProfile(w http.ResponseWriter, r *http.Re
 		return
 	}
 	exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
+}
+
+func (prov *ProvisioningAPI) PostViewingChat(w http.ResponseWriter, r *http.Request) {
+	prov.handleViewingChat(w, r, true)
+}
+
+func (prov *ProvisioningAPI) DeleteViewingChat(w http.ResponseWriter, r *http.Request) {
+	prov.handleViewingChat(w, r, false)
+}
+
+func (prov *ProvisioningAPI) handleViewingChat(w http.ResponseWriter, r *http.Request, viewing bool) {
+	portal, err := prov.br.Bridge.GetPortalByMXID(r.Context(), id.RoomID(r.PathValue("roomID")))
+	if err != nil {
+		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to get portal for viewing chat")
+		RespondWithError(w, err, "Internal error getting portal")
+		return
+	} else if portal == nil {
+		mautrix.MNotFound.WithMessage("Portal not found").Write(w)
+		return
+	}
+	login, _, err := portal.FindPreferredLogin(r.Context(), prov.GetUser(r), false)
+	if err != nil {
+		RespondWithError(w, err, "Internal error getting login for portal")
+		return
+	}
+	api, ok := login.Client.(bridgev2.ChatViewingNetworkAPI)
+	if !ok {
+		mautrix.MUnrecognized.WithMessage("This bridge does not support viewing chats").Write(w)
+		return
+	}
+	deviceID := id.DeviceID(r.URL.Query().Get("device_id"))
+	if viewing && deviceID != "" {
+		prov.clearViewingChatOnOtherLogins(r.Context(), prov.GetUser(r), login.ID, deviceID)
+	}
+	vc := prov.lockViewingChat(login.ID)
+	defer prov.unlockViewingChat(login.ID, vc)
+	device := vc.devices[deviceID]
+	isSamePortal := device != nil && device.portal.PortalKey == portal.PortalKey
+	var next *viewingChatDevice
+	if viewing {
+		next = &viewingChatDevice{portal: portal, openedAt: time.Now()}
+		if isSamePortal {
+			next.openedAt = device.openedAt
+		}
+	} else if !isSamePortal {
+		exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
+		return
+	}
+	err = prov.setViewingChatDevice(r.Context(), login, api, vc, deviceID, next)
+	if err != nil {
+		RespondWithError(w, err, "Internal error handling viewing chat")
+		return
+	}
+	exhttp.WriteEmptyJSONResponse(w, http.StatusOK)
+}
+
+func (prov *ProvisioningAPI) clearViewingChatOnOtherLogins(ctx context.Context, user *bridgev2.User, loginID networkid.UserLoginID, deviceID id.DeviceID) {
+	for _, otherLogin := range user.GetUserLogins() {
+		if otherLogin.ID == loginID {
+			continue
+		}
+		prov.viewingChatsLock.Lock()
+		_, ok := prov.viewingChats[otherLogin.ID]
+		prov.viewingChatsLock.Unlock()
+		if !ok {
+			continue
+		}
+		vc := prov.lockViewingChat(otherLogin.ID)
+		if _, ok = vc.devices[deviceID]; ok {
+			api, isViewingAPI := otherLogin.Client.(bridgev2.ChatViewingNetworkAPI)
+			if !isViewingAPI || prov.setViewingChatDevice(ctx, otherLogin, api, vc, deviceID, nil) != nil {
+				vc.devices[deviceID].timer.Stop()
+				delete(vc.devices, deviceID)
+			}
+		}
+		prov.unlockViewingChat(otherLogin.ID, vc)
+	}
+}
+
+func (prov *ProvisioningAPI) lockViewingChat(loginID networkid.UserLoginID) *viewingChat {
+	for {
+		prov.viewingChatsLock.Lock()
+		vc, ok := prov.viewingChats[loginID]
+		if !ok {
+			vc = &viewingChat{devices: make(map[id.DeviceID]*viewingChatDevice)}
+			prov.viewingChats[loginID] = vc
+		}
+		prov.viewingChatsLock.Unlock()
+		vc.lock.Lock()
+		if !vc.removed {
+			return vc
+		}
+		vc.lock.Unlock()
+	}
+}
+
+func (prov *ProvisioningAPI) unlockViewingChat(loginID networkid.UserLoginID, vc *viewingChat) {
+	if len(vc.devices) == 0 && vc.current == nil {
+		vc.removed = true
+		prov.viewingChatsLock.Lock()
+		if prov.viewingChats[loginID] == vc {
+			delete(prov.viewingChats, loginID)
+		}
+		prov.viewingChatsLock.Unlock()
+	}
+	vc.lock.Unlock()
+}
+
+func (prov *ProvisioningAPI) setViewingChatDevice(
+	ctx context.Context,
+	login *bridgev2.UserLogin,
+	api bridgev2.ChatViewingNetworkAPI,
+	vc *viewingChat,
+	deviceID id.DeviceID,
+	next *viewingChatDevice,
+) error {
+	if vc.client != login.Client {
+		vc.client, vc.current = login.Client, nil
+	}
+	prev := vc.devices[deviceID]
+	if next != nil {
+		vc.devices[deviceID] = next
+	} else {
+		delete(vc.devices, deviceID)
+	}
+	var winner *viewingChatDevice
+	for _, device := range vc.devices {
+		if winner == nil || device.openedAt.After(winner.openedAt) {
+			winner = device
+		}
+	}
+	var portal *bridgev2.Portal
+	if winner != nil {
+		portal = winner.portal
+	}
+	if (portal == nil) != (vc.current == nil) || (portal != nil && portal.PortalKey != vc.current.PortalKey) {
+		err := api.HandleMatrixViewingChat(ctx, &bridgev2.MatrixViewingChat{Portal: portal})
+		if err != nil {
+			if prev != nil {
+				vc.devices[deviceID] = prev
+			} else {
+				delete(vc.devices, deviceID)
+			}
+			return err
+		}
+		vc.current = portal
+	}
+	if prev != nil {
+		prev.timer.Stop()
+	}
+	if next != nil {
+		next.timer = time.AfterFunc(viewingChatTimeout, func() {
+			prov.expireViewingChatDevice(login, deviceID, next)
+		})
+	}
+	return nil
+}
+
+func (prov *ProvisioningAPI) expireViewingChatDevice(login *bridgev2.UserLogin, deviceID id.DeviceID, expired *viewingChatDevice) {
+	vc := prov.lockViewingChat(login.ID)
+	defer prov.unlockViewingChat(login.ID, vc)
+	if vc.devices[deviceID] != expired {
+		return
+	}
+	api, ok := login.Client.(bridgev2.ChatViewingNetworkAPI)
+	if !ok || !login.Client.IsLoggedIn() {
+		delete(vc.devices, deviceID)
+		vc.client, vc.current = nil, nil
+		return
+	}
+	login.Log.Debug().
+		Object("portal_key", expired.portal.PortalKey).
+		Stringer("device_id", deviceID).
+		Msg("Viewing chat timed out")
+	err := prov.setViewingChatDevice(login.Log.WithContext(prov.br.Bridge.BackgroundCtx), login, api, vc, deviceID, nil)
+	if err != nil {
+		login.Log.Err(err).Msg("Failed to clear viewing chat after timeout")
+		delete(vc.devices, deviceID)
+		vc.current = nil
+	}
 }
 
 func (prov *ProvisioningAPI) PostPaginate(w http.ResponseWriter, r *http.Request) {

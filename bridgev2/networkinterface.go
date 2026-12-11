@@ -744,9 +744,9 @@ type PollAnswerResult struct {
 type ChatViewingNetworkAPI interface {
 	NetworkAPI
 	// HandleMatrixViewingChat is called when the user opens a portal room.
-	// This will never be called by the standard appservice connector,
+	// The standard appservice connector calls this through the provisioning API,
 	// as Matrix doesn't have any standard way of signaling chat open status.
-	// Clients are expected to call this every 5 seconds. There is no signal for closing a chat.
+	// Clients are expected to repeat it while the chat stays open. A nil portal means the user stopped viewing.
 	HandleMatrixViewingChat(ctx context.Context, msg *MatrixViewingChat) error
 }
 
