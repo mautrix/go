@@ -493,7 +493,10 @@ type RespTurnServer struct {
 }
 
 type RespRTCTransports struct {
-	RTCTransports []*RTCTransport `json:"rtc_transports"`
+	// Transports is the list returned by the stable endpoint.
+	Transports []*RTCTransport `json:"transports,omitempty"`
+	// RTCTransports is the list returned by the unstable endpoint.
+	RTCTransports []*RTCTransport `json:"rtc_transports,omitempty"`
 }
 
 type RespRTCLivekitGetToken struct {
@@ -505,12 +508,18 @@ type RespRTCLivekitDelegateDelayedLeave struct{}
 type RTCTransportType string
 
 const (
+	// RTCTransportTypeLivekit is the type used by the unstable transports endpoint.
 	RTCTransportTypeLivekit RTCTransportType = "livekit"
+	// RTCTransportTypeMLivekit is the type used by the stable transports endpoint (MSC4195).
+	RTCTransportTypeMLivekit RTCTransportType = "m.livekit"
 )
 
 type RTCTransport struct {
 	Type RTCTransportType `json:"type"`
 
+	// URL is the WebSocket URL of the LiveKit SFU, for the m.livekit type.
+	URL string `json:"url,omitempty"`
+	// LivekitServiceURL is the URL of the LiveKit JWT service, for the unstable livekit type.
 	LivekitServiceURL string `json:"livekit_service_url,omitempty"`
 }
 
