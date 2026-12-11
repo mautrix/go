@@ -73,6 +73,7 @@ var (
 	FeatureFullyReadBackward          = UnstableFeature{UnstableFlag: "com.beeper.msc4446"}
 	FeatureUnstableMatrixRTC          = UnstableFeature{UnstableFlag: "org.matrix.msc4143"}
 	FeatureStableMatrixRTC            = UnstableFeature{UnstableFlag: "org.matrix.msc4143.stable" /*, SpecVersion: SpecV20*/}
+	FeatureStableLivekitRTC           = UnstableFeature{UnstableFlag: "org.matrix.msc4195.stable" /*, SpecVersion: SpecV20*/}
 	FeatureUnstablePersistURLPreviews = UnstableFeature{UnstableFlag: "uk.timedout.msc4586"}
 
 	BeeperFeatureHungry                = UnstableFeature{UnstableFlag: "com.beeper.hungry"}
