@@ -102,7 +102,7 @@ const (
 	`
 	insertMessageQuery     = insertMessageBaseQuery + `RETURNING rowid`
 	massInsertMessageQuery = insertMessageBaseQuery + `RETURNING rowid, mxid`
-	updateMessageQuery = `
+	updateMessageQuery     = `
 		UPDATE message SET id=$2, part_id=$3, mxid=$4, room_id=$5, room_receiver=$6, sender_id=$7, sender_mxid=$8,
 		                   timestamp=$9, edit_count=$10, double_puppeted=$11, thread_root_id=$12, reply_to_id=$13,
                            reply_to_part_id=$14, send_txn_id=$15, metadata=$16
