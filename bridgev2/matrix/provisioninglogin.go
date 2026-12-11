@@ -26,6 +26,7 @@ import (
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/status"
 	"maunium.net/go/mautrix/id"
 )
@@ -77,6 +78,8 @@ type ProvLogin struct {
 	step     *stepManager
 	Override *bridgev2.UserLogin
 
+	challengeFor networkid.UserLoginID
+
 	ClientCapabilities bridgev2.ClientCapabilities
 
 	HTTPLock            sync.Mutex
@@ -107,18 +110,15 @@ var ErrLoginCancelled = bridgev2.ErrLoginCancelled
 var ErrLoginTimedOut = bridgev2.ErrLoginTimedOut
 
 var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: "Login process may have been lost because the bridge restarted", StatusCode: http.StatusGone, LoginErrorKind: mautrix.LoginErrorKindInternal}
+var ErrNoPendingChallenge = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.NO_PENDING_CHALLENGE", Err: "No pending challenge to resolve", StatusCode: http.StatusNotFound, LoginErrorKind: mautrix.LoginErrorKindAbandoned}
 var ErrLoginAlreadyFinished = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED", Err: "Login process was already finished", StatusCode: http.StatusGone}
 
-func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Request) {
-	overrideLogin, failed := prov.GetExplicitLoginForRequest(w, r)
-	if failed {
-		return
-	}
+func (prov *ProvisioningAPI) readClientCapabilities(w http.ResponseWriter, r *http.Request) (bridgev2.ClientCapabilities, bool) {
 	var req ReqLoginStart
 	if err := json.UnmarshalRead(r.Body, &req); err != nil && r.Header.Get("Content-Type") == "application/json" && r.ContentLength != 0 {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to decode request body")
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
-		return
+		return nil, false
 	}
 	clientCaps := req.ClientCapabilities
 	if r.URL.Query().Get("client_http") == "1" && !slices.Contains(clientCaps, bridgev2.ClientCapabilityHTTP) {
@@ -132,6 +132,18 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 			return capability == bridgev2.ClientCapabilityWebSocket
 		})
 	}
+	return clientCaps, true
+}
+
+func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Request) {
+	overrideLogin, failed := prov.GetExplicitLoginForRequest(w, r)
+	if failed {
+		return
+	}
+	clientCaps, ok := prov.readClientCapabilities(w, r)
+	if !ok {
+		return
+	}
 	user := prov.GetUser(r)
 	if overrideLogin == nil && user.HasTooManyLogins() {
 		ErrTooManyLogins.AppendMessage(" (%d)", user.Permissions.MaxLogins).Write(w)
@@ -143,34 +155,132 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 		respondWithLoginError(w, err, "Internal error creating login process")
 		return
 	}
+	provLogin := newProvLogin(prov, user, login, clientCaps, overrideLogin, "")
+	prov.loginsLock.Lock()
+	prov.logins[provLogin.ID] = provLogin
+	prov.loginsLock.Unlock()
+	prov.startLogin(w, r, provLogin)
+}
+
+func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.Request) {
+	userLogin, failed := prov.GetExplicitLoginForRequest(w, r)
+	if failed {
+		return
+	} else if userLogin == nil {
+		ErrNotLoggedIn.Write(w)
+		return
+	}
+	clientCaps, ok := prov.readClientCapabilities(w, r)
+	if !ok {
+		return
+	}
+	challengeable, ok := userLogin.Client.(bridgev2.ChallengeProvidingNetworkAPI)
+	if !ok {
+		ErrNoPendingChallenge.Write(w)
+		return
+	}
+	process, err := challengeable.Challenge(r.Context())
+	if err != nil {
+		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to create challenge process")
+		respondWithLoginError(w, err, "Internal error creating challenge process")
+		return
+	} else if process == nil {
+		ErrNoPendingChallenge.Write(w)
+		return
+	}
+	provLogin := newProvLogin(prov, prov.GetUser(r), process, clientCaps, nil, userLogin.ID)
+	prov.loginsLock.Lock()
+	existing := prov.findChallengeLoginLocked(userLogin.ID, clientCaps)
+	if existing == nil {
+		prov.logins[provLogin.ID] = provLogin
+	}
+	prov.loginsLock.Unlock()
+	if existing != nil {
+		process.Cancel()
+		provLogin.CancelCtx()
+		prov.respondWithExistingChallenge(w, r, existing)
+		return
+	}
+	prov.startLogin(w, r, provLogin)
+}
+
+func (prov *ProvisioningAPI) findChallengeLoginLocked(loginID networkid.UserLoginID, clientCaps bridgev2.ClientCapabilities) *ProvLogin {
+	for _, login := range prov.logins {
+		if login.challengeFor == loginID && login.Ctx.Err() == nil && !slices.ContainsFunc(login.ClientCapabilities, func(capability bridgev2.ClientCapability) bool {
+			return !clientCaps.Has(capability)
+		}) {
+			return login
+		}
+	}
+	return nil
+}
+
+func (prov *ProvisioningAPI) respondWithExistingChallenge(w http.ResponseWriter, r *http.Request, login *ProvLogin) {
+	var wait chan struct{}
+	login.step.WithNonErroringLock(func(sm *stepManager) {
+		if sm.next == nil && sm.err == nil {
+			wait = sm.wait
+		}
+	})
+	if wait != nil {
+		select {
+		case <-wait:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	nextStep, err := login.step.GetNext()
+	if err != nil {
+		respondWithLoginError(w, err, "Internal error in challenge process")
+		return
+	}
+	zerolog.Ctx(r.Context()).Info().
+		Str("login_id", login.ID).
+		Str("challenge_for", string(login.challengeFor)).
+		Msg("Returning existing challenge process")
+	writeLoginStep(w, r, login.ID, nextStep)
+}
+
+func newProvLogin(
+	prov *ProvisioningAPI,
+	user *bridgev2.User,
+	process bridgev2.LoginProcess,
+	clientCaps bridgev2.ClientCapabilities,
+	override *bridgev2.UserLogin,
+	challengeFor networkid.UserLoginID,
+) *ProvLogin {
 	loginID := xid.New().String()
 	ctx, cancel := context.WithTimeout(prov.br.Bridge.BackgroundCtx, loginTimeout)
 	ctx = user.Log.With().
 		Str("login_id", loginID).
 		Logger().WithContext(ctx)
-	ch := make(chan struct{})
-	provLogin := &ProvLogin{
+	return &ProvLogin{
 		ID:                 loginID,
 		UserMXID:           user.MXID,
-		Process:            login,
-		Override:           overrideLogin,
+		Process:            process,
+		Override:           override,
 		ClientCapabilities: clientCaps,
 		Ctx:                ctx,
 		CancelCtx:          cancel,
 
+		challengeFor: challengeFor,
 		// The HTTP over websocket proxy only allows JSON bodies, so the custom gzip format can't be used.
 		acceptsGzipResponse: !prov.br.Websocket,
 		step: &stepManager{
 			started: true,
-			wait:    ch,
+			wait:    make(chan struct{}),
 		},
 	}
+}
+
+func (prov *ProvisioningAPI) startLogin(w http.ResponseWriter, r *http.Request, provLogin *ProvLogin) {
+	loginID := provLogin.ID
+	clientCaps := provLogin.ClientCapabilities
+	ch := provLogin.step.wait
 	go prov.handleLoginTimeout(provLogin)
-	prov.loginsLock.Lock()
-	prov.logins[loginID] = provLogin
-	prov.loginsLock.Unlock()
 	zerolog.Ctx(r.Context()).Info().
 		Str("login_id", loginID).
+		Str("challenge_for", string(provLogin.challengeFor)).
 		Any("client_capabilities", clientCaps).
 		Msg("Created login process, now starting")
 
@@ -184,7 +294,7 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 		wsrt = provLogin
 	}
 	go prov.executeStep(provLogin, provLogin.Ctx, "start", nil, nil, &bridgev2.LoginStartParams{
-		Override:           overrideLogin,
+		Override:           provLogin.Override,
 		HTTP:               rt,
 		WebSocketHTTP:      wsrt,
 		ClientCapabilities: clientCaps,
@@ -656,6 +766,12 @@ func (prov *ProvisioningAPI) handleCompleteStep(login *ProvLogin, step *bridgev2
 		userID:       login.UserMXID,
 		instructions: step.Instructions,
 	}, false, nil)
+	if login.challengeFor != "" && login.challengeFor != step.CompleteParams.UserLoginID {
+		zerolog.Ctx(ctx).Warn().
+			Str("challenge_for", string(login.challengeFor)).
+			Str("user_login_id", string(step.CompleteParams.UserLoginID)).
+			Msg("Challenge completed with a different login ID")
+	}
 	if login.Override == nil || login.Override.ID == step.CompleteParams.UserLoginID {
 		return
 	}
