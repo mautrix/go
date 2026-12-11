@@ -44,6 +44,12 @@ var TypeMap = map[Type]reflect.Type{
 
 	StateRoomPolicy: reflect.TypeFor[RoomPolicyEventContent](),
 
+	StateRTCSlot:             reflect.TypeFor[RTCSlotEventContent](),
+	EventRTCMember:           reflect.TypeFor[RTCMemberEventContent](),
+	EventUnstableRTCInvite:   reflect.TypeFor[RTCInviteEventContent](),
+	EventUnstableRTCDecline:  reflect.TypeFor[RTCDeclineEventContent](),
+	ToDeviceRTCEncryptionKey: reflect.TypeFor[RTCEncryptionKeyEventContent](),
+
 	StateImagePack:         reflect.TypeFor[ImagePackEventContent](),
 	StateUnstableImagePack: reflect.TypeFor[ImagePackEventContent](),
 
