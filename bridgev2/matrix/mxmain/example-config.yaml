@@ -395,7 +395,6 @@ backfill:
     max_catchup_messages: 500
     # If a backfilled chat is older than this number of hours,
     # mark it as read even if it's unread on the remote network.
-    # On Beeper, new rooms for such chats are also archived.
     unread_hours_threshold: 720
     # Settings for backfilling threads within other backfills.
     threads:
