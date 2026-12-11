@@ -213,20 +213,6 @@ paths:
         required: true
         schema:
           $ref: '#/components/schemas/UserLoginID'
-      - name: client_http
-        in: query
-        description: Same as `client_http` in `/v4/login/start/{flowID}`.
-        required: false
-        schema:
-          type: number
-          enum: [1]
-      - name: client_websocket
-        in: query
-        description: Same as `client_websocket` in `/v4/login/start/{flowID}`.
-        required: false
-        schema:
-          type: number
-          enum: [2]
       requestBody:
         required: false
         content:
