@@ -661,7 +661,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 	case *portalRemoteEvent:
 		res = portal.handleRemoteEvent(ctx, evt.source, evt.evtType, evt.evt)
 	case *portalCreateEvent:
-		err := portal.createMatrixRoomInLoop(evt.ctx, evt.source, evt.info, nil)
+		err := portal.createMatrixRoomInLoop(evt.ctx, evt.source, evt.info, nil, false)
 		res.Success = err == nil
 		evt.cb(err)
 	default:
@@ -2828,7 +2828,7 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		if ok {
 			bundle = bundleProvider.GetBundledBackfillData()
 		}
-		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle)
+		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle, evtType == RemoteEventChatResync)
 		if err != nil {
 			log.Err(err).Msg("Failed to create portal to handle event")
 			return portal.callPostHandler(ctx, evt, EventHandlingResultFailed.WithError(err))
@@ -5851,7 +5851,7 @@ func (portal *Portal) CreateMatrixRoom(ctx context.Context, source *UserLogin, i
 	}
 }
 
-func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any) error {
+func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any, archiveIfOld bool) error {
 	cancellableCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	portal.cancelRoomCreate.CompareAndSwap(nil, &cancel)
@@ -6078,13 +6078,16 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 		}
 	}
 	portal.addToUserSpaces(ctx)
+	markDone := info.UserLocal != nil && info.UserLocal.DoneOnCreate
 	if info.CanBackfill &&
 		portal.Bridge.Config.Backfill.Enabled &&
 		portal.RoomType != database.RoomTypeSpace &&
 		!portal.Bridge.Background {
-		portal.doForwardBackfill(ctx, source, nil, backfillBundle)
+		pastUnreadThreshold := portal.doForwardBackfill(ctx, source, nil, backfillBundle)
+		isFavourite := info.UserLocal != nil && info.UserLocal.Tag != nil && *info.UserLocal.Tag == event.RoomTagFavourite
+		markDone = markDone || (archiveIfOld && pastUnreadThreshold && !isFavourite)
 	}
-	if info.UserLocal != nil && info.UserLocal.DoneOnCreate {
+	if markDone {
 		if dp, ok := source.User.DoublePuppet(ctx).(MarkAsDoneMatrixAPI); ok {
 			if err = dp.MarkAsDone(ctx, portal.MXID); err != nil {
 				log.Err(err).Msg("Failed to mark room as done after creation")

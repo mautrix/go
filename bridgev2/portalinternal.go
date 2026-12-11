@@ -357,8 +357,8 @@ func (portal *PortalInternals) UpdateChildBridgeInfo(ctx context.Context) {
 	(*Portal)(portal).updateChildBridgeInfo(ctx)
 }
 
-func (portal *PortalInternals) CreateMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any) error {
-	return (*Portal)(portal).createMatrixRoomInLoop(ctx, source, info, backfillBundle)
+func (portal *PortalInternals) CreateMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any, archiveIfOld bool) error {
+	return (*Portal)(portal).createMatrixRoomInLoop(ctx, source, info, backfillBundle, archiveIfOld)
 }
 
 func (portal *PortalInternals) AddToUserSpaces(ctx context.Context) {
@@ -385,8 +385,8 @@ func (portal *PortalInternals) UnlockedDeleteCache() {
 	(*Portal)(portal).unlockedDeleteCache()
 }
 
-func (portal *PortalInternals) DoForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) {
-	(*Portal)(portal).doForwardBackfill(ctx, source, lastMessage, bundledData)
+func (portal *PortalInternals) DoForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) bool {
+	return (*Portal)(portal).doForwardBackfill(ctx, source, lastMessage, bundledData)
 }
 
 func (portal *PortalInternals) DoBackwardsBackfill(ctx context.Context, source *UserLogin, task *database.BackfillTask, resp *FetchMessagesResponse) (bool, error) {
