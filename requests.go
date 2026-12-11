@@ -382,6 +382,14 @@ type ReqSendEvent struct {
 	MeowEventID            id.EventID
 }
 
+// ReqScheduleDelayedEvent is the JSON request for the stable MSC4140 delayed event endpoint.
+type ReqScheduleDelayedEvent struct {
+	DelayMS                int64   `json:"delay_ms"`
+	StateKey               *string `json:"state_key,omitzero"`
+	Content                any     `json:"content"`
+	UnstableStickyDuration int64   `json:"org.matrix.msc4354.sticky_duration_ms,omitzero"`
+}
+
 type ReqDelayedEvents struct {
 	DelayID   id.DelayID        `json:"-"`
 	Status    event.DelayStatus `json:"-"`
