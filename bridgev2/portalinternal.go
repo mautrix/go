@@ -33,6 +33,10 @@ func (portal *PortalInternals) QueueEvent(ctx context.Context, evt portalEvent) 
 	return (*Portal)(portal).queueEvent(ctx, evt)
 }
 
+func (portal *PortalInternals) StartEventLoop() {
+	(*Portal)(portal).startEventLoop()
+}
+
 func (portal *PortalInternals) EventLoop() {
 	(*Portal)(portal).eventLoop()
 }
@@ -121,8 +125,8 @@ func (portal *PortalInternals) PendingMessageTimeoutLoop(ctx context.Context, cf
 	(*Portal)(portal).pendingMessageTimeoutLoop(ctx, cfg)
 }
 
-func (portal *PortalInternals) CheckPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) {
-	(*Portal)(portal).checkPendingMessages(ctx, cfg)
+func (portal *PortalInternals) CheckPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) (stillPending bool) {
+	return (*Portal)(portal).checkPendingMessages(ctx, cfg)
 }
 
 func (portal *PortalInternals) HandleMatrixEdit(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event, content *event.MessageEventContent, caps *event.RoomFeatures) EventHandlingResult {
