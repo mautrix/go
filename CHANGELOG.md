@@ -7,8 +7,6 @@
   localizable strings.
 * **Breaking change *(client)*** Changed `Capabilities()` return value to be
   wrapped like the actual JSON object is.
-* **Breaking change *(crypto)*** Added `MarkGroupSessionsBackedUp` to `Store`
-  interface.
 
 ## v0.33.0 (2026-11-16)
 
