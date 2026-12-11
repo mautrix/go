@@ -246,6 +246,9 @@ func (br *Bridge) PostStart(ctx context.Context) {
 		br.ResendBridgeInfo(ctx, doResendBridgeInfo, doResendCapabilities)
 	}
 	br.DB.KV.Set(ctx, database.KeyBridgeInfoVersion, fmt.Sprintf("%d,%d", expectedBridgeInfoVer, expectedCapVer))
+	if !doResendBridgeInfo && br.DB.KV.Get(ctx, database.KeySpaceBridgeInfoSent) != "true" {
+		br.resendSpaceBridgeInfo(ctx)
+	}
 }
 
 func (br *Bridge) GetBeeperStreamPublisher() BeeperStreamPublisher {
@@ -309,6 +312,9 @@ func (br *Bridge) ResendBridgeInfo(ctx context.Context, resendInfo, resendCaps b
 		Bool("capabilities", resendCaps).
 		Bool("info", resendInfo).
 		Msg("Resent bridge info to all portals")
+	if resendInfo {
+		br.resendSpaceBridgeInfo(ctx)
+	}
 }
 
 func (br *Bridge) MigrateToSplitPortals(ctx context.Context) (bool, func(), error) {

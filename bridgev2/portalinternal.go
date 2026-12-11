@@ -33,6 +33,10 @@ func (portal *PortalInternals) QueueEvent(ctx context.Context, evt portalEvent) 
 	return (*Portal)(portal).queueEvent(ctx, evt)
 }
 
+func (portal *PortalInternals) StartEventLoop() {
+	(*Portal)(portal).startEventLoop()
+}
+
 func (portal *PortalInternals) EventLoop() {
 	(*Portal)(portal).eventLoop()
 }
@@ -121,8 +125,8 @@ func (portal *PortalInternals) PendingMessageTimeoutLoop(ctx context.Context, cf
 	(*Portal)(portal).pendingMessageTimeoutLoop(ctx, cfg)
 }
 
-func (portal *PortalInternals) CheckPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) {
-	(*Portal)(portal).checkPendingMessages(ctx, cfg)
+func (portal *PortalInternals) CheckPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) (stillPending bool) {
+	return (*Portal)(portal).checkPendingMessages(ctx, cfg)
 }
 
 func (portal *PortalInternals) HandleMatrixEdit(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event, content *event.MessageEventContent, caps *event.RoomFeatures) EventHandlingResult {
@@ -353,8 +357,8 @@ func (portal *PortalInternals) UpdateChildBridgeInfo(ctx context.Context) {
 	(*Portal)(portal).updateChildBridgeInfo(ctx)
 }
 
-func (portal *PortalInternals) CreateMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any) error {
-	return (*Portal)(portal).createMatrixRoomInLoop(ctx, source, info, backfillBundle)
+func (portal *PortalInternals) CreateMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any, archiveIfOld bool) error {
+	return (*Portal)(portal).createMatrixRoomInLoop(ctx, source, info, backfillBundle, archiveIfOld)
 }
 
 func (portal *PortalInternals) AddToUserSpaces(ctx context.Context) {
@@ -381,8 +385,8 @@ func (portal *PortalInternals) UnlockedDeleteCache() {
 	(*Portal)(portal).unlockedDeleteCache()
 }
 
-func (portal *PortalInternals) DoForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) {
-	(*Portal)(portal).doForwardBackfill(ctx, source, lastMessage, bundledData)
+func (portal *PortalInternals) DoForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) bool {
+	return (*Portal)(portal).doForwardBackfill(ctx, source, lastMessage, bundledData)
 }
 
 func (portal *PortalInternals) DoBackwardsBackfill(ctx context.Context, source *UserLogin, task *database.BackfillTask, resp *FetchMessagesResponse) (bool, error) {

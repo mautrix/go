@@ -232,20 +232,23 @@ func (ul *UserLogin) QueueRemoteEvent(evt RemoteEvent) EventHandlingResult {
 }
 
 func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandlingResult {
+	evtType := evt.GetType()
 	log := login.Log
 	if login.deleted.Load() {
-		log.Debug().Stringer("event_type", evt.GetType()).Msg("Dropping remote event from deleted login")
+		log.Debug().Stringer("event_type", evtType).Msg("Dropping remote event from deleted login")
 		return EventHandlingResultIgnored
 	}
 	ctx := log.WithContext(br.BackgroundCtx)
 	maybeUncertain, ok := evt.(RemoteEventWithUncertainPortalReceiver)
 	isUncertain := ok && maybeUncertain.PortalReceiverIsUncertain()
+	maybeOnlyExisting, ok := evt.(RemoteEventForExistingPortalsOnly)
+	onlyForExisting := (ok && maybeOnlyExisting.OnlyExistingPortals()) || (!ok && evtType == RemoteEventChatDelete)
 	key := evt.GetPortalKey()
 	var portal *Portal
 	var err error
-	if isUncertain && !br.Config.SplitPortals {
+	if (isUncertain && !br.Config.SplitPortals) || onlyForExisting {
 		portal, err = br.GetExistingPortalByKey(ctx, key)
-		if err == nil && portal == nil {
+		if err == nil && portal == nil && !onlyForExisting {
 			fetcher, ok := evt.(RemoteEventWithUncertainPortalReceiverFetcher)
 			if ok {
 				newKey := fetcher.FetchCertainPortalKey(ctx)
@@ -264,13 +267,14 @@ func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandl
 		return EventHandlingResultFailed.WithError(fmt.Errorf("failed to get portal: %w", err))
 	} else if portal == nil {
 		log.Warn().
-			Stringer("event_type", evt.GetType()).
+			Stringer("event_type", evtType).
 			Object("portal_key", key).
 			Bool("uncertain_receiver", isUncertain).
+			Bool("only_for_existing", onlyForExisting).
 			Msg("Portal not found to handle remote event")
 		return EventHandlingResultIgnored
 	}
-	switch evt.GetType() {
+	switch evtType {
 	case RemoteEventUnknown, RemoteEventChatInfoChange, RemoteEventChatDelete:
 	default:
 		login.MarkInPortal(ctx, portal)
