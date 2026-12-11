@@ -1290,6 +1290,11 @@ type RemoteEventWithUncertainPortalReceiver interface {
 	PortalReceiverIsUncertain() bool
 }
 
+type RemoteEventForExistingPortalsOnly interface {
+	RemoteEvent
+	OnlyExistingPortals() bool
+}
+
 type RemoteEventWithUncertainPortalReceiverFetcher interface {
 	RemoteEventWithUncertainPortalReceiver
 	FetchCertainPortalKey(context.Context) networkid.PortalKey
