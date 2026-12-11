@@ -92,15 +92,16 @@ const (
 		SELECT COUNT(*) FROM message WHERE bridge_id=$1 AND room_id=$2 AND room_receiver=$3
 	`
 
-	insertMessageQuery = `
+	insertMessageBaseQuery = `
 		INSERT INTO message (
 			bridge_id, id, part_id, mxid, room_id, room_receiver, sender_id, sender_mxid,
 			timestamp, edit_count, double_puppeted, thread_root_id, reply_to_id, reply_to_part_id,
 			send_txn_id, metadata
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-		RETURNING rowid
 	`
+	insertMessageQuery     = insertMessageBaseQuery + `RETURNING rowid`
+	massInsertMessageQuery = insertMessageBaseQuery + `RETURNING rowid, mxid`
 	updateMessageQuery = `
 		UPDATE message SET id=$2, part_id=$3, mxid=$4, room_id=$5, room_receiver=$6, sender_id=$7, sender_mxid=$8,
 		                   timestamp=$9, edit_count=$10, double_puppeted=$11, thread_root_id=$12, reply_to_id=$13,
@@ -212,7 +213,7 @@ func (mq *MessageQuery) IterPortalMessages(ctx context.Context, portal networkid
 }
 
 var messageMassInsertBuilder = dbutil.NewMassInsertBuilder[*Message, [1]any](
-	insertMessageQuery,
+	massInsertMessageQuery,
 	"($1, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
 )
 
@@ -232,26 +233,33 @@ func (mq *MessageQuery) MassInsert(ctx context.Context, msgs []*Message) error {
 	}
 	return mq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
 		for chunk := range slices.Chunk(msgs, messageMassInsertBatchSize) {
+			byMXID := make(map[id.EventID]*Message, len(chunk))
 			for _, msg := range chunk {
 				ensureBridgeIDMatches(&msg.BridgeID, mq.BridgeID)
 				msg.ensureHasMetadata(mq.MetaType)
+				byMXID[msg.MXID] = msg
 			}
 			query, params := messageMassInsertBuilder.Build([1]any{mq.BridgeID}, chunk)
 			rows, err := mq.GetDB().Query(ctx, query, params...)
 			if err != nil {
 				return err
 			}
-			i := 0
+			matched := 0
 			for rows.Next() {
-				if i >= len(chunk) {
-					_ = rows.Close()
-					return fmt.Errorf("mass insert returned more rowids than inserted messages (%d)", len(chunk))
-				}
-				if err := rows.Scan(&chunk[i].RowID); err != nil {
+				var rowID int64
+				var mxid id.EventID
+				if err := rows.Scan(&rowID, &mxid); err != nil {
 					_ = rows.Close()
 					return err
 				}
-				i++
+				msg, ok := byMXID[mxid]
+				if !ok {
+					_ = rows.Close()
+					return fmt.Errorf("mass insert returned unexpected mxid %s", mxid)
+				}
+				delete(byMXID, mxid)
+				msg.RowID = rowID
+				matched++
 			}
 			if err := rows.Err(); err != nil {
 				_ = rows.Close()
@@ -260,8 +268,8 @@ func (mq *MessageQuery) MassInsert(ctx context.Context, msgs []*Message) error {
 			if err := rows.Close(); err != nil {
 				return err
 			}
-			if i != len(chunk) {
-				return fmt.Errorf("mass insert returned %d rowids for %d messages", i, len(chunk))
+			if matched != len(chunk) {
+				return fmt.Errorf("mass insert returned %d rowids for %d messages", matched, len(chunk))
 			}
 		}
 		return nil
