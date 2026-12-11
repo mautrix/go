@@ -8,6 +8,7 @@ package bridgev2
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -133,6 +134,50 @@ func (portal *Portal) toggleSpace(ctx context.Context, spaceID id.RoomID, canoni
 	return nil
 }
 
+func (ul *UserLogin) spaceBridgeInfo() *event.BridgeEventContent {
+	return &event.BridgeEventContent{
+		BridgeBot: ul.Bridge.Bot.GetMXID(),
+		Protocol:  ul.Bridge.Network.GetName().AsBridgeInfoSection(),
+		Channel: event.BridgeInfoSection{
+			ID:       "__personal_filtering_space__",
+			Receiver: string(ul.ID),
+		},
+		BeeperRoomTypeV2: "personal_filtering_space",
+	}
+}
+
+func (br *Bridge) resendSpaceBridgeInfo(ctx context.Context) {
+	if !br.Config.PersonalFilteringSpaces {
+		return
+	}
+	log := zerolog.Ctx(ctx).With().Str("action", "resend space bridge info").Logger()
+	var sent, failed int
+	for _, login := range br.GetAllCachedUserLogins() {
+		if ctx.Err() != nil {
+			return
+		}
+		login.spaceCreateLock.Lock()
+		spaceRoom := login.SpaceRoom
+		login.spaceCreateLock.Unlock()
+		if spaceRoom == "" {
+			continue
+		}
+		_, err := br.Bot.SendState(ctx, spaceRoom, event.StateBridge, "", &event.Content{Parsed: login.spaceBridgeInfo()}, time.Now())
+		if err != nil && !errors.Is(err, mautrix.MForbidden) && !errors.Is(err, mautrix.MNotFound) {
+			failed++
+			log.Err(err).Stringer("space_room_id", spaceRoom).Str("user_login_id", string(login.ID)).Msg("Failed to send bridge info to space")
+		} else if err != nil {
+			log.Warn().Err(err).Stringer("space_room_id", spaceRoom).Str("user_login_id", string(login.ID)).Msg("Can't send bridge info to space")
+		} else {
+			sent++
+		}
+	}
+	if failed == 0 {
+		br.DB.KV.Set(ctx, database.KeySpaceBridgeInfoSent, "true")
+	}
+	log.Info().Int("sent_count", sent).Int("failed_count", failed).Msg("Resent bridge info to personal filtering spaces")
+}
+
 func (ul *UserLogin) GetSpaceRoom(ctx context.Context) (id.RoomID, error) {
 	if !ul.Bridge.Config.PersonalFilteringSpaces {
 		return ul.SpaceRoom, nil
@@ -160,18 +205,8 @@ func (ul *UserLogin) GetSpaceRoom(ctx context.Context) (id.RoomID, error) {
 				},
 			},
 		}, {
-			Type: event.StateBridge,
-			Content: event.Content{
-				Parsed: &event.BridgeEventContent{
-					BridgeBot: ul.Bridge.Bot.GetMXID(),
-					Protocol:  netName.AsBridgeInfoSection(),
-					Channel: event.BridgeInfoSection{
-						ID:       "__personal_filtering_space__",
-						Receiver: string(ul.ID),
-					},
-					BeeperRoomTypeV2: "personal_filtering_space",
-				},
-			},
+			Type:    event.StateBridge,
+			Content: event.Content{Parsed: ul.spaceBridgeInfo()},
 		}},
 		CreationContent: map[string]any{
 			"type": event.RoomTypeSpace,
