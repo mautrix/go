@@ -621,8 +621,6 @@ func (ul *UserLogin) disconnectInternal(timeout time.Duration) {
 }
 
 func (ul *UserLogin) recreateClient(ctx context.Context) error {
-	ul.disconnectLock.Lock()
-	defer ul.disconnectLock.Unlock()
 	oldClient := ul.Client
 	err := ul.Bridge.Network.LoadUserLogin(ctx, ul)
 	if err != nil {
@@ -633,6 +631,8 @@ func (ul *UserLogin) recreateClient(ctx context.Context) error {
 	} else {
 		zerolog.Ctx(ctx).Debug().Msg("Recreated user login client")
 	}
+	ul.disconnectLock.Lock()
 	ul.disconnected = false
+	ul.disconnectLock.Unlock()
 	return nil
 }
