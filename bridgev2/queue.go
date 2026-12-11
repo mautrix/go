@@ -241,7 +241,7 @@ func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandl
 	ctx := log.WithContext(br.BackgroundCtx)
 	maybeUncertain, ok := evt.(RemoteEventWithUncertainPortalReceiver)
 	isUncertain := ok && maybeUncertain.PortalReceiverIsUncertain()
-	maybeOnlyExisting := evt.(RemoteEventForExistingPortalsOnly)
+	maybeOnlyExisting, ok := evt.(RemoteEventForExistingPortalsOnly)
 	onlyForExisting := (ok && maybeOnlyExisting.OnlyExistingPortals()) || (!ok && evtType == RemoteEventChatDelete)
 	key := evt.GetPortalKey()
 	var portal *Portal
