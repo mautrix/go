@@ -126,12 +126,11 @@ const (
 	`
 )
 
-var disappearingMessageMassPutBuilder = dbutil.NewMassInsertBuilder[*DisappearingMessage, [1]any](
+var disappearingMessageMassPutBuilder = dbutil.NewMassInsertBuilder[*DisappearingMessage, [2]any](
 	upsertDisappearingMessageQuery,
-	"($1, $%d, $%d, $%d, $%d, $%d, $%d)",
+	"($1, $2, $%d, $%d, $%d, $%d, $%d)",
 )
 
-// 500 rows * 6 dynamic params + 1 static = 3,001 params (well under SQLite's 32,766 limit).
 const disappearingMessageMassPutBatchSize = 500
 
 func (dmq *DisappearingMessageQuery) Put(ctx context.Context, dm *DisappearingMessage) error {
@@ -139,18 +138,28 @@ func (dmq *DisappearingMessageQuery) Put(ctx context.Context, dm *DisappearingMe
 	return dmq.Exec(ctx, upsertDisappearingMessageQuery, dm.sqlVariables()...)
 }
 
-func (dmq *DisappearingMessageQuery) MassPut(ctx context.Context, dms []*DisappearingMessage) error {
+func (dmq *DisappearingMessageQuery) MassPut(ctx context.Context, roomID id.RoomID, dms []*DisappearingMessage) error {
 	if len(dms) == 0 {
 		return nil
 	} else if len(dms) == 1 {
+		if dms[0].RoomID == "" {
+			dms[0].RoomID = roomID
+		} else if dms[0].RoomID != roomID {
+			panic("room ID mismatch")
+		}
 		return dmq.Put(ctx, dms[0])
 	}
 	return dmq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
 		for chunk := range slices.Chunk(dms, disappearingMessageMassPutBatchSize) {
 			for _, dm := range chunk {
 				ensureBridgeIDMatches(&dm.BridgeID, dmq.BridgeID)
+				if dm.RoomID == "" {
+					dm.RoomID = roomID
+				} else if dm.RoomID != roomID {
+					panic("room ID mismatch")
+				}
 			}
-			query, params := disappearingMessageMassPutBuilder.Build([1]any{dmq.BridgeID}, chunk)
+			query, params := disappearingMessageMassPutBuilder.Build([2]any{dmq.BridgeID, roomID}, chunk)
 			if err := dmq.Exec(ctx, query, params...); err != nil {
 				return err
 			}
@@ -189,8 +198,8 @@ func (d *DisappearingMessage) Scan(row dbutil.Scannable) (*DisappearingMessage, 
 	return d, nil
 }
 
-func (d *DisappearingMessage) GetMassInsertValues() [6]any {
-	return [6]any{d.RoomID, d.EventID, d.Timestamp.UnixNano(), d.Type, d.Timer, dbutil.ConvertedPtr(d.DisappearAt, time.Time.UnixNano)}
+func (d *DisappearingMessage) GetMassInsertValues() [5]any {
+	return [5]any{d.EventID, d.Timestamp.UnixNano(), d.Type, d.Timer, dbutil.ConvertedPtr(d.DisappearAt, time.Time.UnixNano)}
 }
 
 func (d *DisappearingMessage) sqlVariables() []any {

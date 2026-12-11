@@ -83,12 +83,11 @@ func (rq *ReactionQuery) GetByMXID(ctx context.Context, mxid id.EventID) (*React
 	return rq.QueryOne(ctx, getReactionByMXIDQuery, rq.BridgeID, mxid)
 }
 
-var reactionMassUpsertBuilder = dbutil.NewMassInsertBuilder[*Reaction, [1]any](
+var reactionMassUpsertBuilder = dbutil.NewMassInsertBuilder[*Reaction, [3]any](
 	upsertReactionQuery,
-	"($1, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
+	"($1, $%d, $%d, $%d, $%d, $%d, $%d, $2, $3, $%d, $%d, $%d)",
 )
 
-// 500 rows * 11 dynamic params + 1 static = 5,501 params (well under SQLite's 32,766 limit).
 const reactionMassUpsertBatchSize = 500
 
 func (rq *ReactionQuery) Upsert(ctx context.Context, reaction *Reaction) error {
@@ -96,19 +95,21 @@ func (rq *ReactionQuery) Upsert(ctx context.Context, reaction *Reaction) error {
 	return rq.Exec(ctx, upsertReactionQuery, reaction.ensureHasMetadata(rq.MetaType).sqlVariables()...)
 }
 
-func (rq *ReactionQuery) MassUpsert(ctx context.Context, reactions []*Reaction) error {
+func (rq *ReactionQuery) MassUpsert(ctx context.Context, portal networkid.PortalKey, reactions []*Reaction) error {
 	if len(reactions) == 0 {
 		return nil
 	} else if len(reactions) == 1 {
+		ensurePortalKeyMatches(&reactions[0].Room, portal)
 		return rq.Upsert(ctx, reactions[0])
 	}
 	return rq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
 		for chunk := range slices.Chunk(reactions, reactionMassUpsertBatchSize) {
 			for _, reaction := range chunk {
 				ensureBridgeIDMatches(&reaction.BridgeID, rq.BridgeID)
+				ensurePortalKeyMatches(&reaction.Room, portal)
 				reaction.ensureHasMetadata(rq.MetaType)
 			}
-			query, params := reactionMassUpsertBuilder.Build([1]any{rq.BridgeID}, chunk)
+			query, params := reactionMassUpsertBuilder.Build([3]any{rq.BridgeID, portal.ID, portal.Receiver}, chunk)
 			if err := rq.Exec(ctx, query, params...); err != nil {
 				return err
 			}
@@ -142,10 +143,10 @@ func (r *Reaction) ensureHasMetadata(metaType MetaTypeCreator) *Reaction {
 	return r
 }
 
-func (r *Reaction) GetMassInsertValues() [11]any {
-	return [11]any{
+func (r *Reaction) GetMassInsertValues() [9]any {
+	return [9]any{
 		r.MessageID, r.MessagePartID, r.SenderID, r.SenderMXID, r.EmojiID, r.Emoji,
-		r.Room.ID, r.Room.Receiver, r.MXID, r.Timestamp.UnixNano(), dbutil.JSON{Data: r.Metadata},
+		r.MXID, r.Timestamp.UnixNano(), dbutil.JSON{Data: r.Metadata},
 	}
 }
 

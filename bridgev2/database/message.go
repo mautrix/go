@@ -100,9 +100,8 @@ const (
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 	`
-	insertMessageQuery     = insertMessageBaseQuery + `RETURNING rowid`
-	massInsertMessageQuery = insertMessageBaseQuery + `RETURNING rowid, mxid`
-	updateMessageQuery     = `
+	insertMessageQuery = insertMessageBaseQuery + `RETURNING rowid`
+	updateMessageQuery = `
 		UPDATE message SET id=$2, part_id=$3, mxid=$4, room_id=$5, room_receiver=$6, sender_id=$7, sender_mxid=$8,
 		                   timestamp=$9, edit_count=$10, double_puppeted=$11, thread_root_id=$12, reply_to_id=$13,
                            reply_to_part_id=$14, send_txn_id=$15, metadata=$16
@@ -212,12 +211,11 @@ func (mq *MessageQuery) IterPortalMessages(ctx context.Context, portal networkid
 	return mq.QueryManyIter(ctx, getAllMessagesInPortalOldestFirst, mq.BridgeID, portal.ID, portal.Receiver)
 }
 
-var messageMassInsertBuilder = dbutil.NewMassInsertBuilder[*Message, [1]any](
-	massInsertMessageQuery,
-	"($1, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
+var messageMassInsertBuilder = dbutil.NewMassInsertBuilder[*Message, [3]any](
+	insertMessageBaseQuery,
+	"($1, $%d, $%d, $%d, $2, $3, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
 )
 
-// 500 rows * 15 dynamic params + 1 static = 7,501 params (well under SQLite's 32,766 limit).
 const messageMassInsertBatchSize = 500
 
 func (mq *MessageQuery) Insert(ctx context.Context, msg *Message) error {
@@ -225,51 +223,23 @@ func (mq *MessageQuery) Insert(ctx context.Context, msg *Message) error {
 	return mq.GetDB().QueryRow(ctx, insertMessageQuery, msg.ensureHasMetadata(mq.MetaType).sqlVariables()...).Scan(&msg.RowID)
 }
 
-func (mq *MessageQuery) MassInsert(ctx context.Context, msgs []*Message) error {
+func (mq *MessageQuery) MassInsert(ctx context.Context, portal networkid.PortalKey, msgs []*Message) error {
 	if len(msgs) == 0 {
 		return nil
 	} else if len(msgs) == 1 {
+		ensurePortalKeyMatches(&msgs[0].Room, portal)
 		return mq.Insert(ctx, msgs[0])
 	}
 	return mq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
 		for chunk := range slices.Chunk(msgs, messageMassInsertBatchSize) {
-			byMXID := make(map[id.EventID]*Message, len(chunk))
 			for _, msg := range chunk {
 				ensureBridgeIDMatches(&msg.BridgeID, mq.BridgeID)
+				ensurePortalKeyMatches(&msg.Room, portal)
 				msg.ensureHasMetadata(mq.MetaType)
-				byMXID[msg.MXID] = msg
 			}
-			query, params := messageMassInsertBuilder.Build([1]any{mq.BridgeID}, chunk)
-			rows, err := mq.GetDB().Query(ctx, query, params...)
-			if err != nil {
+			query, params := messageMassInsertBuilder.Build([3]any{mq.BridgeID, portal.ID, portal.Receiver}, chunk)
+			if err := mq.Exec(ctx, query, params...); err != nil {
 				return err
-			}
-			matched := 0
-			for rows.Next() {
-				var rowID int64
-				var mxid id.EventID
-				if err := rows.Scan(&rowID, &mxid); err != nil {
-					_ = rows.Close()
-					return err
-				}
-				msg, ok := byMXID[mxid]
-				if !ok {
-					_ = rows.Close()
-					return fmt.Errorf("mass insert returned unexpected mxid %s", mxid)
-				}
-				delete(byMXID, mxid)
-				msg.RowID = rowID
-				matched++
-			}
-			if err := rows.Err(); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			if err := rows.Close(); err != nil {
-				return err
-			}
-			if matched != len(chunk) {
-				return fmt.Errorf("mass insert returned %d rowids for %d messages", matched, len(chunk))
 			}
 		}
 		return nil
@@ -407,9 +377,9 @@ func (m *Message) ensureHasMetadata(metaType MetaTypeCreator) *Message {
 	return m
 }
 
-func (m *Message) GetMassInsertValues() [15]any {
-	return [15]any{
-		m.ID, m.PartID, m.MXID, m.Room.ID, m.Room.Receiver, m.SenderID, m.SenderMXID,
+func (m *Message) GetMassInsertValues() [13]any {
+	return [13]any{
+		m.ID, m.PartID, m.MXID, m.SenderID, m.SenderMXID,
 		m.Timestamp.UnixNano(), m.EditCount, m.IsDoublePuppeted, dbutil.StrPtr(m.ThreadRoot),
 		dbutil.StrPtr(m.ReplyTo.MessageID), m.ReplyTo.PartID, dbutil.StrPtr(m.SendTxnID),
 		dbutil.JSON{Data: m.Metadata},

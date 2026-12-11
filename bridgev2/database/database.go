@@ -159,3 +159,11 @@ func ensureBridgeIDMatches(ptr *networkid.BridgeID, expected networkid.BridgeID)
 		panic("bridge ID mismatch")
 	}
 }
+
+func ensurePortalKeyMatches(ptr *networkid.PortalKey, expected networkid.PortalKey) {
+	if *ptr == (networkid.PortalKey{}) {
+		*ptr = expected
+	} else if *ptr != expected {
+		panic("portal key mismatch")
+	}
+}

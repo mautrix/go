@@ -684,13 +684,13 @@ func (portal *Portal) saveBackfillBatch(ctx context.Context, out *compileBatchOu
 		return
 	}
 	err := portal.Bridge.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
-		if err := portal.Bridge.DB.DisappearingMessage.MassPut(ctx, out.Disappear); err != nil {
+		if err := portal.Bridge.DB.DisappearingMessage.MassPut(ctx, portal.MXID, out.Disappear); err != nil {
 			return err
 		}
-		if err := portal.Bridge.DB.Message.MassInsert(ctx, out.DBMessages); err != nil {
+		if err := portal.Bridge.DB.Message.MassInsert(ctx, portal.PortalKey, out.DBMessages); err != nil {
 			return err
 		}
-		if err := portal.Bridge.DB.Reaction.MassUpsert(ctx, out.DBReactions); err != nil {
+		if err := portal.Bridge.DB.Reaction.MassUpsert(ctx, portal.PortalKey, out.DBReactions); err != nil {
 			return err
 		}
 		return nil
@@ -700,9 +700,6 @@ func (portal *Portal) saveBackfillBatch(ctx context.Context, out *compileBatchOu
 			portal.Bridge.DisappearLoop.schedule(ctx, out.Disappear...)
 		}
 		return
-	}
-	for _, msg := range out.DBMessages {
-		msg.RowID = 0
 	}
 	if ctx.Err() != nil || portal.backgroundCtx.Err() != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to save backfilled messages in transaction")
