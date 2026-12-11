@@ -94,6 +94,9 @@ func (as *ASIntent) SendMessage(ctx context.Context, roomID id.RoomID, eventType
 	}
 	if (eventType != event.EventReaction || as.Connector.Config.Encryption.MSC4392) && eventType != event.EventRedaction {
 		msgContent, ok := content.Parsed.(*event.MessageEventContent)
+		if eventType == event.EventMessage || eventType == event.EventSticker {
+			as.Connector.addForwardedFallback(ctx, roomID, content)
+		}
 		if ok && eventType == event.EventMessage {
 			msgContent.AddPerMessageProfileFallback()
 		}
