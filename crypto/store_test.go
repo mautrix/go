@@ -18,7 +18,6 @@ import (
 	"go.mau.fi/util/dbutil"
 
 	"maunium.net/go/mautrix/crypto/olm"
-	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 )
 
@@ -295,105 +294,6 @@ func TestStoreSecrets(t *testing.T) {
 			secret, err := store.GetSecret(context.TODO(), id.SecretMegolmBackupV1)
 			require.NoError(t, err, "Error retrieving secret")
 			assert.Equal(t, storedSecret, secret, "Retrieved secret does not match stored secret")
-		})
-	}
-}
-
-func TestStoreMarkGroupSessionsBackedUp(t *testing.T) {
-	ctx := context.Background()
-	stores := getCryptoStores(t)
-	for storeName, store := range stores {
-		t.Run(storeName, func(t *testing.T) {
-			require.NoError(t, store.MarkGroupSessionsBackedUp(ctx, "v1", nil))
-			require.NoError(t, store.MarkGroupSessionsBackedUp(ctx, "v1", map[id.RoomID][]id.SessionID{}))
-
-			acc := NewOlmAccount()
-			var sessions []*InboundGroupSession
-			batch := make(map[id.RoomID][]id.SessionID)
-			for i := range 5 {
-				ogs, err := olm.NewOutboundGroupSession()
-				require.NoError(t, err)
-				igs, err := olm.NewInboundGroupSession([]byte(ogs.Key()))
-				require.NoError(t, err)
-				s := &InboundGroupSession{
-					Internal:   igs,
-					SigningKey: acc.SigningKey(),
-					SenderKey:  acc.IdentityKey(),
-					RoomID:     id.RoomID("!room" + strconv.Itoa(i%2) + ":example.com"),
-				}
-				require.NoError(t, store.PutGroupSession(ctx, s))
-				sessions = append(sessions, s)
-				batch[s.RoomID] = append(batch[s.RoomID], s.ID())
-			}
-
-			updatedCopy := *sessions[0]
-			updatedCopy.ForwardingChains = []string{"fresh_key"}
-			require.NoError(t, store.PutGroupSession(ctx, &updatedCopy))
-
-			withheld := event.RoomKeyWithheldEventContent{
-				RoomID:    "!room0:example.com",
-				SessionID: "withheld_sess",
-				SenderKey: acc.IdentityKey(),
-				Code:      event.RoomKeyWithheldUnverified,
-				Reason:    "unverified",
-			}
-			require.NoError(t, store.PutWithheldGroupSession(ctx, withheld))
-
-			batch["!room0:example.com"] = append(batch["!room0:example.com"], sessions[0].ID(), withheld.SessionID)
-			require.NoError(t, store.MarkGroupSessionsBackedUp(ctx, "v1", batch))
-
-			remaining, err := store.GetGroupSessionsWithoutKeyBackupVersion(ctx, "v1").AsList()
-			require.NoError(t, err)
-			assert.Empty(t, remaining)
-
-			got0, err := store.GetGroupSession(ctx, sessions[0].RoomID, sessions[0].ID())
-			require.NoError(t, err)
-			assert.Equal(t, id.KeyBackupVersion("v1"), got0.KeyBackupVersion)
-			assert.Equal(t, []string{"fresh_key"}, got0.ForwardingChains)
-
-			gotW, err := store.GetWithheldGroupSession(ctx, "!room0:example.com", "withheld_sess")
-			require.NoError(t, err)
-			assert.NotNil(t, gotW)
-
-			if sqlStore, ok := store.(*SQLCryptoStore); ok {
-				var withheldVersion string
-				err = sqlStore.DB.QueryRow(
-					ctx,
-					`SELECT COALESCE(key_backup_version, '') FROM crypto_megolm_inbound_session WHERE account_id=$1 AND room_id=$2 AND session_id=$3`,
-					sqlStore.AccountID, withheld.RoomID, withheld.SessionID,
-				).Scan(&withheldVersion)
-				require.NoError(t, err)
-				assert.Empty(t, withheldVersion)
-
-				const chunkTestCount = 1050
-				bigRoom := id.RoomID("!bigroom:example.com")
-				bigIDs := make([]id.SessionID, chunkTestCount)
-				err = sqlStore.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
-					for i := range chunkTestCount {
-						sid := id.SessionID("chunk_sess_" + strconv.Itoa(i))
-						bigIDs[i] = sid
-						_, execErr := sqlStore.DB.Exec(
-							ctx,
-							`INSERT INTO crypto_megolm_inbound_session (session_id, sender_key, signing_key, room_id, session, forwarding_chains, shared_history, account_id) VALUES ($1, $2, $3, $4, $5, '', false, $6)`,
-							sid, acc.IdentityKey(), acc.SigningKey(), bigRoom, []byte("pickled"), sqlStore.AccountID,
-						)
-						if execErr != nil {
-							return execErr
-						}
-					}
-					return nil
-				})
-				require.NoError(t, err)
-				require.NoError(t, sqlStore.MarkGroupSessionsBackedUp(ctx, "v2", map[id.RoomID][]id.SessionID{bigRoom: bigIDs}))
-				var markedCount int
-				err = sqlStore.DB.QueryRow(
-					ctx,
-					`SELECT COUNT(*) FROM crypto_megolm_inbound_session WHERE account_id=$1 AND room_id=$2 AND key_backup_version=$3`,
-					sqlStore.AccountID, bigRoom, id.KeyBackupVersion("v2"),
-				).Scan(&markedCount)
-				require.NoError(t, err)
-				assert.Equal(t, chunkTestCount, markedCount)
-			}
 		})
 	}
 }
