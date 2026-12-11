@@ -39,7 +39,8 @@ type UserLogin struct {
 
 	spaceCreateLock sync.Mutex
 	deleteLock      sync.Mutex
-	disconnectOnce  sync.Once
+	disconnectLock  sync.Mutex
+	disconnected    bool
 
 	deleted          atomic.Bool
 	portalCreateLock sync.RWMutex
@@ -585,9 +586,13 @@ func (ul *UserLogin) Disconnect() {
 }
 
 func (ul *UserLogin) DisconnectWithTimeout(timeout time.Duration) {
-	ul.disconnectOnce.Do(func() {
-		ul.disconnectInternal(timeout)
-	})
+	ul.disconnectLock.Lock()
+	defer ul.disconnectLock.Unlock()
+	if ul.disconnected {
+		return
+	}
+	ul.disconnected = true
+	ul.disconnectInternal(timeout)
 }
 
 func (ul *UserLogin) disconnectInternal(timeout time.Duration) {
@@ -616,6 +621,8 @@ func (ul *UserLogin) disconnectInternal(timeout time.Duration) {
 }
 
 func (ul *UserLogin) recreateClient(ctx context.Context) error {
+	ul.disconnectLock.Lock()
+	defer ul.disconnectLock.Unlock()
 	oldClient := ul.Client
 	err := ul.Bridge.Network.LoadUserLogin(ctx, ul)
 	if err != nil {
@@ -626,6 +633,6 @@ func (ul *UserLogin) recreateClient(ctx context.Context) error {
 	} else {
 		zerolog.Ctx(ctx).Debug().Msg("Recreated user login client")
 	}
-	ul.disconnectOnce = sync.Once{}
+	ul.disconnected = false
 	return nil
 }
