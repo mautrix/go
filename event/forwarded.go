@@ -67,6 +67,8 @@ func (content *MessageEventContent) MinimizeForwardedFallback() {
 	}
 	content.Body, content.FormattedBody = content.MSC4553Forwarded.fallbackHeader()
 	content.Format = FormatHTML
+	content.BeeperLinkPreviews = nil
+	content.LinkPreviews = nil
 	if !content.MsgType.IsText() {
 		content.MsgType = MsgText
 		content.URL = ""
@@ -75,8 +77,6 @@ func (content *MessageEventContent) MinimizeForwardedFallback() {
 		content.Info = nil
 		content.GalleryItems = nil
 		content.UnstableGalleryItems = nil
-		content.BeeperLinkPreviews = nil
-		content.LinkPreviews = nil
 	}
 }
 
