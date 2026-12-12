@@ -8,6 +8,7 @@ package database
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"go.mau.fi/util/dbutil"
@@ -82,9 +83,39 @@ func (rq *ReactionQuery) GetByMXID(ctx context.Context, mxid id.EventID) (*React
 	return rq.QueryOne(ctx, getReactionByMXIDQuery, rq.BridgeID, mxid)
 }
 
+var reactionMassUpsertBuilder = dbutil.NewMassInsertBuilder[*Reaction, [3]any](
+	upsertReactionQuery,
+	"($1, $%d, $%d, $%d, $%d, $%d, $%d, $2, $3, $%d, $%d, $%d)",
+)
+
+const reactionMassUpsertBatchSize = 500
+
 func (rq *ReactionQuery) Upsert(ctx context.Context, reaction *Reaction) error {
 	ensureBridgeIDMatches(&reaction.BridgeID, rq.BridgeID)
 	return rq.Exec(ctx, upsertReactionQuery, reaction.ensureHasMetadata(rq.MetaType).sqlVariables()...)
+}
+
+func (rq *ReactionQuery) MassUpsert(ctx context.Context, portal networkid.PortalKey, reactions []*Reaction) error {
+	if len(reactions) == 0 {
+		return nil
+	} else if len(reactions) == 1 {
+		ensurePortalKeyMatches(&reactions[0].Room, portal)
+		return rq.Upsert(ctx, reactions[0])
+	}
+	return rq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
+		for chunk := range slices.Chunk(reactions, reactionMassUpsertBatchSize) {
+			for _, reaction := range chunk {
+				ensureBridgeIDMatches(&reaction.BridgeID, rq.BridgeID)
+				ensurePortalKeyMatches(&reaction.Room, portal)
+				reaction.ensureHasMetadata(rq.MetaType)
+			}
+			query, params := reactionMassUpsertBuilder.Build([3]any{rq.BridgeID, portal.ID, portal.Receiver}, chunk)
+			if err := rq.Exec(ctx, query, params...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (rq *ReactionQuery) Delete(ctx context.Context, reaction *Reaction) error {
@@ -110,6 +141,13 @@ func (r *Reaction) ensureHasMetadata(metaType MetaTypeCreator) *Reaction {
 		r.Metadata = metaType()
 	}
 	return r
+}
+
+func (r *Reaction) GetMassInsertValues() [9]any {
+	return [9]any{
+		r.MessageID, r.MessagePartID, r.SenderID, r.SenderMXID, r.EmojiID, r.Emoji,
+		r.MXID, r.Timestamp.UnixNano(), dbutil.JSON{Data: r.Metadata},
+	}
 }
 
 func (r *Reaction) sqlVariables() []any {

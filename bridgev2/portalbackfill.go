@@ -676,13 +676,46 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not saving backfilled messages")
 		return nil
 	}
-	// TODO mass insert disappearing messages
-	for _, msg := range out.Disappear {
-		portal.Bridge.DisappearLoop.Add(ctx, msg)
+	portal.saveBackfillBatch(ctx, out)
+	return nil
+}
+
+func (portal *Portal) saveBackfillBatch(ctx context.Context, out *compileBatchOutput) {
+	if len(out.Disappear) == 0 && len(out.DBMessages) == 0 && len(out.DBReactions) == 0 {
+		return
 	}
-	// TODO mass insert db messages
+	err := portal.Bridge.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		if err := portal.Bridge.DB.DisappearingMessage.MassPut(ctx, portal.MXID, out.Disappear); err != nil {
+			return err
+		}
+		if err := portal.Bridge.DB.Message.MassInsert(ctx, portal.PortalKey, out.DBMessages); err != nil {
+			return err
+		}
+		if err := portal.Bridge.DB.Reaction.MassUpsert(ctx, portal.PortalKey, out.DBReactions); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err == nil {
+		if len(out.Disappear) > 0 {
+			portal.Bridge.DisappearLoop.schedule(ctx, out.Disappear...)
+		}
+		return
+	}
+	if ctx.Err() != nil || portal.backgroundCtx.Err() != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save backfilled messages in transaction")
+		return
+	}
+	zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to save backfilled messages in transaction, retrying individually")
+	portal.saveBackfillBatchIndividually(ctx, out)
+}
+
+func (portal *Portal) saveBackfillBatchIndividually(ctx context.Context, out *compileBatchOutput) {
+	for _, msg := range out.Disappear {
+		_ = portal.Bridge.DisappearLoop.Add(ctx, msg)
+	}
 	for _, msg := range out.DBMessages {
-		err = portal.Bridge.DB.Message.Insert(ctx, msg)
+		err := portal.Bridge.DB.Message.Insert(ctx, msg)
 		if err != nil {
 			logEvt := zerolog.Ctx(ctx).Err(err).
 				Str("message_id", string(msg.ID)).
@@ -705,9 +738,8 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 			logEvt.Msg("Failed to insert backfilled message to database")
 		}
 	}
-	// TODO mass insert db reactions
 	for _, react := range out.DBReactions {
-		err = portal.Bridge.DB.Reaction.Upsert(ctx, react)
+		err := portal.Bridge.DB.Reaction.Upsert(ctx, react)
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).
 				Str("message_id", string(react.MessageID)).
@@ -718,7 +750,6 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 				Msg("Failed to insert backfilled reaction to database")
 		}
 	}
-	return nil
 }
 
 func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin, messages []*BackfillMessage, markRead bool) error {

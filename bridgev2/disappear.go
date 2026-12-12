@@ -122,10 +122,17 @@ func (dl *DisappearLoop) Add(ctx context.Context, dm *database.DisappearingMessa
 			Msg("Failed to save disappearing message")
 		return err
 	}
-	if !dm.DisappearAt.IsZero() && dm.DisappearAt.Before(dl.GetNextCheck()) {
-		go dl.sleepAndDisappear(zerolog.Ctx(ctx).WithContext(dl.br.BackgroundCtx), dm)
-	}
+	dl.schedule(ctx, dm)
 	return nil
+}
+
+func (dl *DisappearLoop) schedule(ctx context.Context, dms ...*database.DisappearingMessage) {
+	nextCheck := dl.GetNextCheck()
+	for _, dm := range dms {
+		if !dm.DisappearAt.IsZero() && dm.DisappearAt.Before(nextCheck) {
+			go dl.sleepAndDisappear(zerolog.Ctx(ctx).WithContext(dl.br.BackgroundCtx), dm)
+		}
+	}
 }
 
 func (dl *DisappearLoop) sleepAndDisappear(ctx context.Context, dms ...*database.DisappearingMessage) {
