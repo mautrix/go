@@ -935,6 +935,14 @@ type AltTargetFindingNetworkAPI interface {
 	FindAltTargetMessage(context.Context, networkid.MessageID, RemoteEventWithTargetMessage) ([]networkid.MessageID, error)
 }
 
+// AltPortalKeyFindingNetworkAPI can be used by network connectors that are in the middle of a migration
+// to a new identifier format. When creating a portal room, the bridge will call this method to find
+// alternative keys, so that Matrix connectors with deterministic room IDs can reuse an existing room.
+type AltPortalKeyFindingNetworkAPI interface {
+	NetworkAPI
+	FindAltPortalKeys(context.Context, networkid.PortalKey) ([]networkid.PortalKey, error)
+}
+
 type ProvisioningCapabilities struct {
 	ResolveIdentifier ResolveIdentifierCapabilities    `json:"resolve_identifier"`
 	GroupCreation     map[string]GroupTypeCapabilities `json:"group_creation"`
