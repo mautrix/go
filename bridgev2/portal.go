@@ -4950,8 +4950,11 @@ func (portal *Portal) getBridgeInfo() (string, event.BridgeEventContent) {
 		},
 		BeeperRoomTypeV2: string(portal.RoomType),
 	}
-	if portal.RoomType == database.RoomTypeDM || portal.RoomType == database.RoomTypeGroupDM {
+	switch portal.RoomType {
+	case database.RoomTypeDM, database.RoomTypeGroupDM:
 		bridgeInfo.BeeperRoomType = "dm"
+	case database.RoomTypeDefault:
+		bridgeInfo.BeeperRoomTypeV2 = "default"
 	}
 	parent := portal.GetTopLevelParent()
 	if parent != nil {
