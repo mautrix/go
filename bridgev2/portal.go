@@ -114,9 +114,9 @@ type Portal struct {
 
 	channelFullLogged atomic.Int64
 
-	backfillLock             sync.Mutex
-	forwardBackfillLock      sync.Mutex
-	nextBackfillDoneCallback func(error)
+	backfillLock              sync.Mutex
+	forwardBackfillLock       sync.Mutex
+	nextBackfillDoneCallbacks []func(error)
 }
 
 var PanicOnStuckEvent = false
