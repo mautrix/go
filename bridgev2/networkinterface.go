@@ -35,6 +35,13 @@ type ConvertedMessagePart struct {
 	DontBridge bool
 }
 
+func (cmp *ConvertedMessagePart) ToForward() *event.MSC4553Forwarded {
+	return (&event.Event{
+		Type:    cmp.Type,
+		Content: event.Content{Parsed: cmp.Content, Raw: cmp.Extra},
+	}).ToForward()
+}
+
 func (cmp *ConvertedMessagePart) ToEditPart(part *database.Message) *ConvertedEditPart {
 	if cmp == nil {
 		return nil
