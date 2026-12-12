@@ -104,7 +104,6 @@ func (fwd *MSC4553Forwarded) WrapInContent() *MessageEventContent {
 		LinkPreviews:       original.LinkPreviews,
 	}
 	var text, htmlText string
-	recognizedMsgtype := true
 	switch original.MsgType {
 	case MsgImage, MsgVideo, MsgAudio, MsgFile, MsgUnstableGallery:
 		text = original.GetCaption()
@@ -131,7 +130,6 @@ func (fwd *MSC4553Forwarded) WrapInContent() *MessageEventContent {
 			// Don't add the header for stickers and location messages, as they can't have proper captions
 			return &wrapped
 		}
-		recognizedMsgtype = false
 		wrapped.MsgType = MsgText
 		text = original.Body
 	}
@@ -143,7 +141,7 @@ func (fwd *MSC4553Forwarded) WrapInContent() *MessageEventContent {
 	wrapped.Body = header
 	wrapped.FormattedBody = htmlHeader
 	wrapped.Format = FormatHTML
-	if recognizedMsgtype && len(text)+len(htmlText) < 20000 {
+	if len(text)+len(htmlText) < 20000 {
 		if text != "" || htmlText != "" {
 			wrapped.Body += "\n" + text
 			wrapped.FormattedBody = "<strong>" + htmlHeader + "</strong><br><blockquote>" + htmlText + "</blockquote>"

@@ -126,11 +126,11 @@ func TestMSC4553Forwarded_Image(t *testing.T) {
 		"url":"mxc://klipy.mau.dev/4e7bea9f7a3371424e6c16ebc93252fe1405E5U5v7w0EdZbz4hnNiln"
 	}`).ToForward()
 	wrapped := fwd.WrapInContent()
-	assert.Equal(t, event.MsgText, wrapped.MsgType)
+	assert.Equal(t, event.MsgImage, wrapped.MsgType)
 	assert.Equal(t, forwardHeader, wrapped.Body)
 	assert.Equal(t, forwardHTMLHeader, wrapped.FormattedBody)
-	assert.Empty(t, wrapped.URL)
-	assert.Nil(t, wrapped.Info)
+	assert.Equal(t, fwd.Content.URL, wrapped.URL)
+	assert.Equal(t, fwd.Content.Info, wrapped.Info)
 	assert.Equal(t, id.ContentURIString("mxc://klipy.mau.dev/4e7bea9f7a3371424e6c16ebc93252fe1405E5U5v7w0EdZbz4hnNiln"), fwd.Content.URL)
 }
 
