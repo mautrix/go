@@ -182,6 +182,8 @@ type LinkPreview struct {
 	ImageWidth  IntOrString `json:"og:image:width,omitempty,omitzero"`
 	ImageHeight IntOrString `json:"og:image:height,omitempty,omitzero"`
 	ImageType   string      `json:"og:image:type,omitempty"`
+
+	Extra map[string]any `json:",embed,unknown"`
 }
 
 // BeeperLinkPreview contains the data for a bundled URL preview as specified in MSC4095
