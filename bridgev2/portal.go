@@ -3208,6 +3208,16 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	textContent := msg
 	if msg.NewContent != nil {
 		textContent = msg.NewContent
+	} else if msg.MSC4553Forwarded != nil {
+		msg.MinimizeForwardedFallback()
+		if newSize := messageContentSize(content, msg); newSize <= limit {
+			zerolog.Ctx(ctx).Debug().
+				Int("original_size", origSize).
+				Int("new_size", newSize).
+				Msg("Cut off forwarded message fallback header to fit within event size limit")
+			return
+		}
+		textContent = msg.MSC4553Forwarded.Content
 	}
 	for _, mentions := range []*event.Mentions{msg.Mentions, textContent.Mentions} {
 		if mentions != nil {
