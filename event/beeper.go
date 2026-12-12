@@ -197,6 +197,32 @@ type BeeperLinkPreview struct {
 	ImageBlurhash   string             `json:"matrix:image:blurhash,omitempty"`
 }
 
+func (blp *BeeperLinkPreview) ToStable() *BundledLinkPreview {
+	return &BundledLinkPreview{
+		LinkPreview:     blp.LinkPreview,
+		MatchedURL:      blp.MatchedURL,
+		ImageEncryption: blp.ImageEncryption,
+		ImageBlurhash:   blp.ImageBlurhash,
+	}
+}
+
+type BundledLinkPreview struct {
+	LinkPreview
+
+	MatchedURL      string             `json:"matrix:matched_url,omitempty"`
+	ImageEncryption *EncryptedFileInfo `json:"matrix:image:encryption,omitzero"`
+	ImageBlurhash   string             `json:"matrix:image:blurhash,omitempty"`
+}
+
+func (blp *BundledLinkPreview) ToUnstable() *BeeperLinkPreview {
+	return &BeeperLinkPreview{
+		LinkPreview:     blp.LinkPreview,
+		MatchedURL:      blp.MatchedURL,
+		ImageEncryption: blp.ImageEncryption,
+		ImageBlurhash:   blp.ImageBlurhash,
+	}
+}
+
 type BeeperProfileExtra struct {
 	RemoteID     string   `json:"com.beeper.bridge.remote_id,omitempty"`
 	Identifiers  []string `json:"com.beeper.bridge.identifiers,omitempty"`

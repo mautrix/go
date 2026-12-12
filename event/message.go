@@ -124,9 +124,10 @@ type MessageEventContent struct {
 	GalleryItems            []*MessageEventContent `json:"items,omitempty"`
 
 	// Edits and relations
-	NewContent *MessageEventContent `json:"m.new_content,omitzero"`
-	RelatesTo  *RelatesTo           `json:"m.relates_to,omitzero"`
-	Mentions   *Mentions            `json:"m.mentions,omitzero"`
+	NewContent   *MessageEventContent  `json:"m.new_content,omitzero"`
+	RelatesTo    *RelatesTo            `json:"m.relates_to,omitzero"`
+	Mentions     *Mentions             `json:"m.mentions,omitzero"`
+	LinkPreviews []*BundledLinkPreview `json:"m.url_previews,omitzero"`
 
 	replyFallbackRemoved bool
 
