@@ -75,6 +75,7 @@ func (content *MessageEventContent) MinimizeForwardedFallback() {
 		content.GalleryItems = nil
 		content.UnstableGalleryItems = nil
 		content.BeeperLinkPreviews = nil
+		content.LinkPreviews = nil
 	}
 }
 
@@ -92,6 +93,7 @@ func (fwd *MSC4553Forwarded) WrapInContent() *MessageEventContent {
 		MSC4553Forwarded:   fwd,
 		Mentions:           &Mentions{},
 		BeeperLinkPreviews: original.BeeperLinkPreviews,
+		LinkPreviews:       original.LinkPreviews,
 	}
 	var text, htmlText string
 	switch original.MsgType {
