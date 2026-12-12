@@ -152,6 +152,7 @@ type MessageEventContent struct {
 	MSC3245Voice *MSC3245Voice `json:"org.matrix.msc3245.voice,omitzero"`
 
 	MSC4391BotCommand *MSC4391BotCommandInput `json:"org.matrix.msc4391.command,omitzero"`
+	MSC4553Forwarded  *MSC4553Forwarded       `json:"org.matrix.msc4553.forwarded,omitzero"`
 }
 
 func (content *MessageEventContent) GetCapMsgType() CapabilityMsgType {
