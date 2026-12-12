@@ -44,6 +44,13 @@ func (evt *Event) ToForward() *MSC4553Forwarded {
 	}
 }
 
+func (fwd *MSC4553Forwarded) GetContent() *MessageEventContent {
+	if fwd != nil && fwd.Content != nil {
+		return fwd.Content
+	}
+	return nil
+}
+
 func (fwd *MSC4553Forwarded) senderLink() string {
 	return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(fwd.Sender.URI().MatrixToURL()), html.EscapeString(fwd.Sender.Localpart()))
 }
