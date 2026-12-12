@@ -66,6 +66,7 @@ func (content *MessageEventContent) MinimizeForwardedFallback() {
 		return
 	}
 	content.Body, content.FormattedBody = content.MSC4553Forwarded.fallbackHeader()
+	content.Format = FormatHTML
 	if !content.MsgType.IsText() {
 		content.MsgType = MsgText
 		content.URL = ""
@@ -132,9 +133,9 @@ func (fwd *MSC4553Forwarded) WrapInContent() *MessageEventContent {
 	header, htmlHeader := fwd.fallbackHeader()
 	wrapped.Body = header
 	wrapped.FormattedBody = htmlHeader
+	wrapped.Format = FormatHTML
 	if text != "" && len(text)+len(htmlText) < 20000 {
 		wrapped.Body += "\n" + text
-		wrapped.Format = FormatHTML
 		wrapped.FormattedBody = "<strong>" + htmlHeader + "</strong><br><blockquote>" + htmlText + "</blockquote>"
 		if wrapped.MsgType.IsMedia() || wrapped.MsgType == MsgUnstableGallery {
 			wrapped.FileName = original.GetFileName()
