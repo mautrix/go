@@ -5851,6 +5851,27 @@ func (portal *Portal) CreateMatrixRoom(ctx context.Context, source *UserLogin, i
 	}
 }
 
+func (portal *Portal) getDeterministicRoomID(ctx context.Context, source *UserLogin) id.RoomID {
+	lookup, ok := portal.Bridge.Matrix.(MatrixConnectorWithExistingRoomLookup)
+	af, ok2 := source.Client.(AltPortalKeyFindingNetworkAPI)
+	if ok && ok2 {
+		log := zerolog.Ctx(ctx)
+		alts, err := af.FindAltPortalKeys(ctx, portal.PortalKey)
+		if err != nil {
+			log.Err(err).Msg("Failed to get alt portal keys")
+		} else if len(alts) > 0 {
+			roomID, err := lookup.FindExistingDeterministicRoomID(ctx, alts)
+			if err != nil {
+				log.Err(err).Msg("Failed to find existing room for alt portal keys")
+			} else if roomID != "" {
+				log.Debug().Stringer("alt_room_id", roomID).Msg("Found existing room with alternate portal key")
+				return roomID
+			}
+		}
+	}
+	return portal.Bridge.Matrix.GenerateDeterministicRoomID(portal.PortalKey)
+}
+
 func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any, archiveIfOld bool) error {
 	cancellableCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -5915,7 +5936,7 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 		Preset:             "private_chat",
 		IsDirect:           portal.RoomType == database.RoomTypeDM,
 		PowerLevelOverride: powerLevels,
-		BeeperLocalRoomID:  portal.Bridge.Matrix.GenerateDeterministicRoomID(portal.PortalKey),
+		BeeperLocalRoomID:  portal.getDeterministicRoomID(cancellableCtx, source),
 	}
 	autoJoinInvites := portal.Bridge.Matrix.GetCapabilities().AutoJoinInvites
 	if autoJoinInvites {
