@@ -137,8 +137,10 @@ func (fwd *MSC4553Forwarded) WrapInContent() *MessageEventContent {
 	wrapped.FormattedBody = htmlHeader
 	wrapped.Format = FormatHTML
 	if recognizedMsgtype && len(text)+len(htmlText) < 20000 {
-		wrapped.Body += "\n" + text
-		wrapped.FormattedBody = "<strong>" + htmlHeader + "</strong><br><blockquote>" + htmlText + "</blockquote>"
+		if text != "" || htmlText != "" {
+			wrapped.Body += "\n" + text
+			wrapped.FormattedBody = "<strong>" + htmlHeader + "</strong><br><blockquote>" + htmlText + "</blockquote>"
+		}
 		if wrapped.MsgType.IsMedia() || wrapped.MsgType == MsgUnstableGallery {
 			wrapped.FileName = original.GetFileName()
 			wrapped.URL = original.URL
