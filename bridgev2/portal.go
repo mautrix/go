@@ -1831,21 +1831,24 @@ func (portal *Portal) handleMatrixReaction(ctx context.Context, sender *UserLogi
 		return EventHandlingResultFailed.WithMSSError(fmt.Errorf("%w: failed to check for existing reaction: %w", ErrDatabaseError, err))
 	} else if existing != nil {
 		if existing.EmojiID != "" || existing.Emoji == preResp.Emoji {
-			if deterministicID != "" || existing.MXID == evt.ID {
+			if existing.MXID == evt.ID {
 				log.Debug().Msg("Ignoring duplicate reaction")
-				return EventHandlingResultIgnored.WithEventID(deterministicID)
+				return EventHandlingResultIgnored
 			}
 			log.Debug().Stringer("old_reaction_mxid", existing.MXID).Msg("Replacing duplicate reaction")
-			oldReaction := *existing
-			existing.MXID = evt.ID
-			existing.SenderMXID = evt.Sender
-			err = portal.Bridge.DB.Reaction.Upsert(ctx, existing)
+			updated := *existing
+			updated.MXID = evt.ID
+			if deterministicID != "" {
+				updated.MXID = deterministicID
+			}
+			updated.SenderMXID = evt.Sender
+			err = portal.Bridge.DB.Reaction.Upsert(ctx, &updated)
 			if err != nil {
 				log.Err(err).Msg("Failed to save duplicate reaction to database")
 			} else {
-				defer removeOutdatedReaction(&oldReaction, false)
+				defer removeOutdatedReaction(existing, false)
 			}
-			return EventHandlingResultIgnored
+			return EventHandlingResultSuccess.WithEventID(deterministicID)
 		}
 		react.ReactionToOverride = existing
 		defer removeOutdatedReaction(existing, false)
