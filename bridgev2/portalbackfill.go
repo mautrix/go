@@ -350,6 +350,22 @@ func (portal *Portal) doThreadBackfill(ctx context.Context, source *UserLogin, t
 }
 
 func (portal *Portal) cutoffMessages(ctx context.Context, source *UserLogin, messages []*BackfillMessage, aggressiveDedup, forward bool, lastMessage *database.Message) []*BackfillMessage {
+	if forward {
+		messages = slices.DeleteFunc(messages, func(msg *BackfillMessage) bool {
+			if msg.TxnID == "" {
+				return false
+			}
+			wasPending, _ := portal.checkPendingMessage(ctx, source, msg)
+			if wasPending {
+				zerolog.Ctx(ctx).Info().
+					Str("transaction_id", string(msg.TxnID)).
+					Str("message_id", string(msg.ID)).
+					Time("message_ts", msg.Timestamp).
+					Msg("Found pending message in backfill")
+			}
+			return wasPending
+		})
+	}
 	if lastMessage != nil && forward {
 		cutoff := -1
 		var cutoffIDs []networkid.MessageID
@@ -415,17 +431,6 @@ func (portal *Portal) cutoffMessages(ctx context.Context, source *UserLogin, mes
 					Str("message_sender", string(msg.Sender.Sender)).
 					Msg("Ignoring duplicate message in backfill")
 				continue
-			}
-			if forward && msg.TxnID != "" {
-				wasPending, _ := portal.checkPendingMessage(ctx, source, msg)
-				if wasPending {
-					zerolog.Ctx(ctx).Err(err).
-						Str("transaction_id", string(msg.TxnID)).
-						Str("message_id", string(msg.ID)).
-						Time("message_ts", msg.Timestamp).
-						Msg("Found pending message in backfill")
-					continue
-				}
 			}
 			filteredMessages = append(filteredMessages, msg)
 		}

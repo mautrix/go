@@ -75,6 +75,8 @@ type outgoingMessage struct {
 	handle    func(RemoteMessage, *database.Message) (bool, error)
 	ackedAt   time.Time
 	timeouted bool
+	persisted bool
+	restored  bool
 
 	disappearSetting database.DisappearingSetting
 }
@@ -128,7 +130,8 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 	if queryErr != nil {
 		return nil, fmt.Errorf("failed to query db: %w", queryErr)
 	}
-	if dbPortal == nil {
+	isNew := dbPortal == nil
+	if isNew {
 		if key == nil {
 			return nil, nil
 		}
@@ -187,7 +190,9 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 	if br.Config.PortalEventBuffer != 0 {
 		portal.events = make(chan portalEvent, br.Config.PortalEventBuffer)
 	}
-	portal.loadPendingMessages(ctx)
+	if !isNew {
+		portal.loadPendingMessages(ctx)
+	}
 	return portal, nil
 }
 
@@ -200,11 +205,29 @@ func (portal *Portal) loadPendingMessages(ctx context.Context) {
 		return
 	}
 	for _, pm := range pending {
+		var raw map[string]any
+		if pm.DoublePuppeted {
+			raw = map[string]any{appservice.DoublePuppetKey: true}
+		}
+		content := &event.MessageEventContent{MsgType: pm.MsgType}
+		if pm.ThreadRoot != "" {
+			content.RelatesTo = &event.RelatesTo{Type: event.RelThread, EventID: pm.ThreadRoot}
+		}
 		portal.outgoingMessages[pm.TxnID] = &outgoingMessage{
-			txnID:            pm.TxnID,
-			db:               pm.Message,
-			evt:              pm.Event,
+			txnID: pm.TxnID,
+			db:    pm.Message,
+			evt: &event.Event{
+				ID:       pm.Message.MXID,
+				RoomID:   portal.MXID,
+				Sender:   pm.Message.SenderMXID,
+				Type:     pm.EventType,
+				Unsigned: event.Unsigned{TransactionID: pm.ClientTxnID},
+				Content:  event.Content{Parsed: content, Raw: raw},
+			},
 			ackedAt:          pm.AckedAt,
+			timeouted:        pm.TimedOut,
+			persisted:        true,
+			restored:         true,
 			disappearSetting: pm.Disappear,
 		}
 	}
@@ -332,14 +355,20 @@ func (br *Bridge) GetAllPortals(ctx context.Context) ([]*Portal, error) {
 	return br.loadManyPortals(ctx, rows)
 }
 
-func (br *Bridge) getAllPortalsWithPendingMessages(ctx context.Context) ([]*Portal, error) {
-	br.cacheLock.Lock()
-	defer br.cacheLock.Unlock()
+func (br *Bridge) loadPortalsWithPendingMessages(ctx context.Context) {
 	rows, err := br.DB.Portal.GetAllWithPendingMessages(ctx)
 	if err != nil {
-		return nil, err
+		br.Log.Err(err).Msg("Failed to get portals with pending messages")
+		return
 	}
-	return br.loadManyPortals(ctx, rows)
+	for _, dbPortal := range rows {
+		br.cacheLock.Lock()
+		_, err = br.loadPortalWithCacheCheck(ctx, dbPortal)
+		br.cacheLock.Unlock()
+		if err != nil {
+			br.Log.Err(err).Object("portal_key", dbPortal.PortalKey).Msg("Failed to load portal with pending messages")
+		}
+	}
 }
 
 func (br *Bridge) GetDMPortalsWith(ctx context.Context, otherUserID networkid.UserID) ([]*Portal, error) {
@@ -1452,6 +1481,8 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 		},
 		ThreadRoot: threadRoot,
 		ReplyTo:    replyTo,
+
+		sender: sender,
 	}
 	if portal.Bridge.Config.DeduplicateMatrixMessages {
 		if part, err := portal.Bridge.DB.Message.GetPartByTxnID(ctx, portal.Receiver, evt.ID, wrappedMsgEvt.InputTransactionID); err != nil {
@@ -1511,9 +1542,11 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 		portal.outgoingMessagesLock.Lock()
 		for _, save := range wrappedMsgEvt.pendingSaves {
 			save.ackedAt = time.Now()
-			err = portal.Bridge.DB.PendingMessage.MarkAcked(ctx, portal.PortalKey, save.txnID, save.ackedAt)
-			if err != nil {
-				log.Err(err).Str("transaction_id", string(save.txnID)).Msg("Failed to mark pending message as acked in database")
+			if save.persisted {
+				err = portal.Bridge.DB.PendingMessage.MarkAcked(ctx, portal.PortalKey, save.txnID, save.ackedAt)
+				if err != nil {
+					log.Err(err).Str("transaction_id", string(save.txnID)).Msg("Failed to mark pending message as acked in database")
+				}
 			}
 		}
 		portal.outgoingMessagesLock.Unlock()
@@ -1606,48 +1639,36 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	}
 	ctx := evt.Portal.Log.WithContext(evt.Portal.backgroundCtx)
 	timeoutCfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts
+	_, persist := evt.sender.Client.(RemoteEchoHandlingNetworkAPI)
 	evt.Portal.outgoingMessagesLock.Lock()
 	evt.Portal.outgoingMessages[txnID] = pending
 	evt.pendingSaves = append(evt.pendingSaves, pending)
-	err := evt.Portal.Bridge.DB.PendingMessage.Put(ctx, &database.PendingMessage{
-		TxnID:     txnID,
-		Message:   pending.db,
-		Event:     reducePendingEvent(evt.Event),
-		Disappear: pending.disappearSetting,
-	})
-	if err != nil {
-		evt.Portal.Log.Err(err).
-			Stringer("event_id", evt.Event.ID).
-			Str("transaction_id", string(txnID)).
-			Msg("Failed to save pending message to database")
+	if persist {
+		info := StatusEventInfoFromEvent(evt.Event)
+		err := evt.Portal.Bridge.DB.PendingMessage.Put(ctx, &database.PendingMessage{
+			TxnID:          txnID,
+			Message:        pending.db,
+			EventType:      info.EventType,
+			MsgType:        info.MessageType,
+			ThreadRoot:     info.ThreadRoot,
+			DoublePuppeted: info.IsSourceEventDoublePuppeted,
+			ClientTxnID:    info.TransactionID,
+			Disappear:      pending.disappearSetting,
+		})
+		if err != nil {
+			evt.Portal.Log.Err(err).
+				Stringer("event_id", evt.Event.ID).
+				Str("transaction_id", string(txnID)).
+				Msg("Failed to save pending message to database")
+		} else {
+			pending.persisted = true
+		}
 	}
 	if timeoutCfg != nil && !evt.Portal.outgoingTimeoutLoopRunning {
 		evt.Portal.outgoingTimeoutLoopRunning = true
 		go evt.Portal.pendingMessageTimeoutLoop(ctx, timeoutCfg)
 	}
 	evt.Portal.outgoingMessagesLock.Unlock()
-}
-
-func reducePendingEvent(evt *event.Event) *event.Event {
-	info := StatusEventInfoFromEvent(evt)
-	content := make(map[string]any)
-	if info.MessageType != "" {
-		content["msgtype"] = info.MessageType
-	}
-	if info.ThreadRoot != "" {
-		content["m.relates_to"] = &event.RelatesTo{Type: event.RelThread, EventID: info.ThreadRoot}
-	}
-	if info.IsSourceEventDoublePuppeted {
-		content[appservice.DoublePuppetKey] = evt.Content.Raw[appservice.DoublePuppetKey]
-	}
-	return &event.Event{
-		ID:       evt.ID,
-		RoomID:   evt.RoomID,
-		Sender:   evt.Sender,
-		Type:     evt.Type,
-		Unsigned: event.Unsigned{TransactionID: evt.Unsigned.TransactionID},
-		Content:  event.Content{Raw: content},
-	}
 }
 
 // RemovePending removes a transaction ID from the list of pending messages.
@@ -1661,7 +1682,7 @@ func (evt *MatrixMessage) RemovePending(txnID networkid.TransactionID) {
 		})
 	}
 	delete(evt.Portal.outgoingMessages, txnID)
-	if pendingSave != nil && !pendingSave.ignore {
+	if pendingSave != nil && pendingSave.persisted {
 		evt.Portal.deletePendingMessage(evt.Portal.Log.WithContext(evt.Portal.backgroundCtx), txnID)
 	}
 	evt.Portal.outgoingMessagesLock.Unlock()
@@ -1709,6 +1730,9 @@ func (portal *Portal) pendingMessageTimeoutLoop(ctx context.Context, cfg *Outgoi
 				return
 			}
 		case <-ctx.Done():
+			portal.outgoingMessagesLock.Lock()
+			portal.outgoingTimeoutLoopRunning = false
+			portal.outgoingMessagesLock.Unlock()
 			return
 		}
 	}
@@ -1733,25 +1757,44 @@ func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTim
 	}
 	portal.outgoingMessagesLock.Lock()
 	defer portal.outgoingMessagesLock.Unlock()
-	for _, msg := range portal.outgoingMessages {
-		if msg.evt != nil && !msg.timeouted {
-			if cfg.NoEchoTimeout > 0 && !msg.ackedAt.IsZero() && time.Since(msg.ackedAt) > cfg.NoEchoTimeout {
-				msg.timeouted = true
-				portal.deletePendingMessage(ctx, msg.txnID)
-				portal.sendErrorStatus(ctx, msg.evt, ErrRemoteEchoTimeout.WithMessage(cfg.NoEchoMessage))
-			} else if cfg.NoAckTimeout > 0 && time.Since(msg.db.Timestamp) > cfg.NoAckTimeout {
-				msg.timeouted = true
-				portal.deletePendingMessage(ctx, msg.txnID)
-				portal.sendErrorStatus(ctx, msg.evt, ErrRemoteAckTimeout.WithMessage(cfg.NoAckMessage))
+	for txnID, msg := range portal.outgoingMessages {
+		if msg.evt == nil {
+			continue
+		} else if msg.timeouted {
+			if !msg.persisted {
+				continue
+			} else if time.Since(msg.db.Timestamp) > cfg.PendingRetention {
+				delete(portal.outgoingMessages, txnID)
+				portal.deletePendingMessage(ctx, txnID)
 			} else {
 				stillPending = true
 			}
+		} else if cfg.NoEchoTimeout > 0 && !msg.ackedAt.IsZero() && time.Since(msg.ackedAt) > cfg.NoEchoTimeout {
+			portal.markPendingMessageTimedOut(ctx, msg, cfg)
+			portal.sendErrorStatus(ctx, msg.evt, ErrRemoteEchoTimeout.WithMessage(cfg.NoEchoMessage))
+		} else if cfg.NoAckTimeout > 0 && time.Since(msg.db.Timestamp) > cfg.NoAckTimeout {
+			portal.markPendingMessageTimedOut(ctx, msg, cfg)
+			portal.sendErrorStatus(ctx, msg.evt, ErrRemoteAckTimeout.WithMessage(cfg.NoAckMessage))
+		} else {
+			stillPending = true
 		}
 	}
 	if !stillPending {
 		portal.outgoingTimeoutLoopRunning = false
 	}
 	return
+}
+
+func (portal *Portal) markPendingMessageTimedOut(ctx context.Context, msg *outgoingMessage, cfg *OutgoingTimeoutConfig) {
+	msg.timeouted = true
+	if !msg.persisted {
+		return
+	} else if cfg.PendingRetention <= 0 {
+		msg.persisted = false
+		portal.deletePendingMessage(ctx, msg.txnID)
+	} else if err := portal.Bridge.DB.PendingMessage.MarkTimedOut(ctx, portal.PortalKey, msg.txnID); err != nil {
+		zerolog.Ctx(ctx).Err(err).Str("transaction_id", string(msg.txnID)).Msg("Failed to mark pending message as timed out in database")
+	}
 }
 
 func (portal *Portal) deletePendingMessage(ctx context.Context, txnID networkid.TransactionID) {
@@ -3501,8 +3544,11 @@ func (portal *Portal) checkPendingMessage(ctx context.Context, source *UserLogin
 		return true, nil
 	}
 	delete(portal.outgoingMessages, txnID)
-	portal.deletePendingMessage(ctx, txnID)
+	if pending.persisted {
+		portal.deletePendingMessage(ctx, txnID)
+	}
 	pending.db.ID = evt.GetID()
+	pending.db.Room = portal.PortalKey
 	if pending.db.SenderID == "" {
 		pending.db.SenderID = evt.GetSender().Sender
 	}
@@ -3517,8 +3563,10 @@ func (portal *Portal) checkPendingMessage(ctx context.Context, source *UserLogin
 	saveMessage := true
 	if pending.handle != nil {
 		saveMessage, statusErr = pending.handle(evt, pending.db)
-	} else if echoHandler, ok := source.Client.(RemoteEchoHandlingNetworkAPI); ok {
-		saveMessage, statusErr = echoHandler.HandleRemoteEcho(evt, pending.db)
+	} else if pending.restored && source != nil {
+		if echoHandler, ok := source.Client.(RemoteEchoHandlingNetworkAPI); ok {
+			saveMessage, statusErr = echoHandler.HandleRemoteEcho(evt, pending.db)
+		}
 	}
 	if saveMessage {
 		if portal.Bridge.Config.OutgoingMessageReID {

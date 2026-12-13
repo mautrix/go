@@ -376,6 +376,10 @@ type OutgoingTimeoutConfig struct {
 	NoEchoMessage string
 	NoAckTimeout  time.Duration
 	NoAckMessage  string
+	// PendingRetention is how long messages persisted for [RemoteEchoHandlingNetworkAPI] are kept
+	// after timing out, so that a late remote echo can still be matched to the original event.
+	// If zero, timed out messages are removed from the database immediately.
+	PendingRetention time.Duration
 }
 
 // OutgoingTimeoutSuppressingNetworkAPI is an optional interface that network connectors can implement to
@@ -387,9 +391,10 @@ type OutgoingTimeoutSuppressingNetworkAPI interface {
 	SuppressOutgoingTimeouts() bool
 }
 
-// RemoteEchoHandlingNetworkAPI is an optional interface that network connectors can implement to handle
-// remote echoes of pending messages that don't have a [RemoteEchoHandler], such as ones restored from the
-// database after a restart.
+// RemoteEchoHandlingNetworkAPI is an optional interface that network connectors can implement to persist
+// pending messages added with [MatrixMessage.AddPendingToSave], so that remote echoes received after a
+// restart are still matched to the original event. Restored messages don't have their [RemoteEchoHandler],
+// so their remote echoes are passed to this method instead.
 type RemoteEchoHandlingNetworkAPI interface {
 	NetworkAPI
 	// HandleRemoteEcho is called on the user login that received the remote echo.
@@ -1574,6 +1579,7 @@ type MatrixMessage struct {
 	ThreadRoot *database.Message
 	ReplyTo    *database.Message
 
+	sender       *UserLogin
 	pendingSaves []*outgoingMessage
 }
 

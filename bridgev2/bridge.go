@@ -226,10 +226,7 @@ func (br *Bridge) StartConnectors(ctx context.Context) error {
 		go br.DisappearLoop.Start()
 	}
 	if !br.Background {
-		_, err = br.getAllPortalsWithPendingMessages(ctx)
-		if err != nil {
-			br.Log.Err(err).Msg("Failed to load portals with pending messages")
-		}
+		br.loadPortalsWithPendingMessages(ctx)
 	}
 	br.startUnknownRoomCleanup(ctx)
 	return nil
