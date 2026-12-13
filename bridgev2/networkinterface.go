@@ -395,6 +395,9 @@ type OutgoingTimeoutSuppressingNetworkAPI interface {
 // pending messages added with [MatrixMessage.AddPendingToSave], so that remote echoes received after a
 // restart are still matched to the original event. Restored messages don't have their [RemoteEchoHandler],
 // so their remote echoes are passed to this method instead.
+//
+// Messages are only persisted if [NetworkGeneralCapabilities.OutgoingMessageTimeouts] is also set,
+// as the timeout loop is what removes messages that never receive a remote echo.
 type RemoteEchoHandlingNetworkAPI interface {
 	NetworkAPI
 	// HandleRemoteEcho is called on the user login that received the remote echo.

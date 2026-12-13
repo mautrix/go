@@ -190,7 +190,7 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 	if br.Config.PortalEventBuffer != 0 {
 		portal.events = make(chan portalEvent, br.Config.PortalEventBuffer)
 	}
-	if !isNew {
+	if !isNew && br.Network.GetCapabilities().OutgoingMessageTimeouts != nil {
 		portal.loadPendingMessages(ctx)
 	}
 	return portal, nil
@@ -232,9 +232,9 @@ func (portal *Portal) loadPendingMessages(ctx context.Context) {
 		}
 	}
 	portal.Log.Debug().Int("count", len(pending)).Msg("Loaded pending messages")
-	if timeoutCfg := portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts; timeoutCfg != nil {
+	if !portal.Bridge.Background {
 		portal.outgoingTimeoutLoopRunning = true
-		go portal.pendingMessageTimeoutLoop(portal.Log.WithContext(portal.backgroundCtx), timeoutCfg)
+		go portal.pendingMessageTimeoutLoop(portal.Log.WithContext(portal.backgroundCtx), portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts)
 	}
 }
 
@@ -1639,7 +1639,10 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	}
 	ctx := evt.Portal.Log.WithContext(evt.Portal.backgroundCtx)
 	timeoutCfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts
-	_, persist := evt.sender.Client.(RemoteEchoHandlingNetworkAPI)
+	var persist bool
+	if timeoutCfg != nil && evt.sender != nil {
+		_, persist = evt.sender.Client.(RemoteEchoHandlingNetworkAPI)
+	}
 	evt.Portal.outgoingMessagesLock.Lock()
 	evt.Portal.outgoingMessages[txnID] = pending
 	evt.pendingSaves = append(evt.pendingSaves, pending)
@@ -1772,9 +1775,11 @@ func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTim
 		} else if cfg.NoEchoTimeout > 0 && !msg.ackedAt.IsZero() && time.Since(msg.ackedAt) > cfg.NoEchoTimeout {
 			portal.markPendingMessageTimedOut(ctx, msg, cfg)
 			portal.sendErrorStatus(ctx, msg.evt, ErrRemoteEchoTimeout.WithMessage(cfg.NoEchoMessage))
+			stillPending = stillPending || msg.persisted
 		} else if cfg.NoAckTimeout > 0 && time.Since(msg.db.Timestamp) > cfg.NoAckTimeout {
 			portal.markPendingMessageTimedOut(ctx, msg, cfg)
 			portal.sendErrorStatus(ctx, msg.evt, ErrRemoteAckTimeout.WithMessage(cfg.NoAckMessage))
+			stillPending = stillPending || msg.persisted
 		} else {
 			stillPending = true
 		}
