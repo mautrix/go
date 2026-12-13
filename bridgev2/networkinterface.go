@@ -376,10 +376,14 @@ type OutgoingTimeoutConfig struct {
 	NoEchoMessage string
 	NoAckTimeout  time.Duration
 	NoAckMessage  string
-	// PendingRetention is how long messages persisted for [RemoteEchoHandlingNetworkAPI] are kept
-	// after timing out, so that a late remote echo can still be matched to the original event.
+	// PendingRetention is how long after sending messages persisted for [RemoteEchoHandlingNetworkAPI]
+	// are kept once they've timed out, so that a late remote echo can still be matched to the original event.
 	// If zero, timed out messages are removed from the database immediately.
 	PendingRetention time.Duration
+}
+
+func (cfg *OutgoingTimeoutConfig) canPersist() bool {
+	return cfg != nil && cfg.NoAckTimeout > 0
 }
 
 // OutgoingTimeoutSuppressingNetworkAPI is an optional interface that network connectors can implement to
@@ -396,8 +400,8 @@ type OutgoingTimeoutSuppressingNetworkAPI interface {
 // restart are still matched to the original event. Restored messages don't have their [RemoteEchoHandler],
 // so their remote echoes are passed to this method instead.
 //
-// Messages are only persisted if [NetworkGeneralCapabilities.OutgoingMessageTimeouts] is also set,
-// as the timeout loop is what removes messages that never receive a remote echo.
+// Messages are only persisted if [NetworkGeneralCapabilities.OutgoingMessageTimeouts] is also set with a
+// non-zero NoAckTimeout, as that timeout is what removes messages that never receive a remote echo.
 type RemoteEchoHandlingNetworkAPI interface {
 	NetworkAPI
 	// HandleRemoteEcho is called on the user login that received the remote echo.

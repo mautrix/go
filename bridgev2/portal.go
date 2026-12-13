@@ -190,7 +190,7 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 	if br.Config.PortalEventBuffer != 0 {
 		portal.events = make(chan portalEvent, br.Config.PortalEventBuffer)
 	}
-	if !isNew && br.Network.GetCapabilities().OutgoingMessageTimeouts != nil {
+	if !isNew && br.Network.GetCapabilities().OutgoingMessageTimeouts.canPersist() {
 		portal.loadPendingMessages(ctx)
 	}
 	return portal, nil
@@ -1640,7 +1640,7 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	ctx := evt.Portal.Log.WithContext(evt.Portal.backgroundCtx)
 	timeoutCfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts
 	var persist bool
-	if timeoutCfg != nil && evt.sender != nil {
+	if timeoutCfg.canPersist() && evt.sender != nil {
 		_, persist = evt.sender.Client.(RemoteEchoHandlingNetworkAPI)
 	}
 	evt.Portal.outgoingMessagesLock.Lock()

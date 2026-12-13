@@ -225,7 +225,7 @@ func (br *Bridge) StartConnectors(ctx context.Context) error {
 	if br.Network.GetCapabilities().DisappearingMessages && !br.Background {
 		go br.DisappearLoop.Start()
 	}
-	if br.Network.GetCapabilities().OutgoingMessageTimeouts != nil && !br.Background {
+	if br.Network.GetCapabilities().OutgoingMessageTimeouts.canPersist() && !br.Background {
 		br.loadPortalsWithPendingMessages(ctx)
 	}
 	br.startUnknownRoomCleanup(ctx)
