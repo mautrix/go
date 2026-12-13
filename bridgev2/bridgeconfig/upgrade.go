@@ -43,7 +43,7 @@ func doUpgrade(helper up.Helper) {
 	helper.Copy(up.Bool, "bridge", "tag_only_on_create")
 	helper.Copy(up.List, "bridge", "only_bridge_tags")
 	helper.Copy(up.Bool, "bridge", "mute_only_on_create")
-	helper.Copy(up.List, "bridge", "bridge_mute")
+	helper.Copy(up.Bool, "bridge", "bridge_mute")
 	helper.Copy(up.Bool, "bridge", "deduplicate_matrix_messages")
 	helper.Copy(up.Int, "bridge", "portal_event_buffer")
 	helper.Copy(up.Bool, "bridge", "cross_room_replies")
