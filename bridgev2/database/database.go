@@ -22,6 +22,7 @@ type Database struct {
 	Ghost                *GhostQuery
 	Message              *MessageQuery
 	DisappearingMessage  *DisappearingMessageQuery
+	PendingMessage       *PendingMessageQuery
 	Reaction             *ReactionQuery
 	User                 *UserQuery
 	UserLogin            *UserLoginQuery
@@ -99,6 +100,13 @@ func New(bridgeID networkid.BridgeID, mt MetaTypes, db *dbutil.Database) *Databa
 			BridgeID: bridgeID,
 			QueryHelper: dbutil.MakeQueryHelper(db, func(_ *dbutil.QueryHelper[*DisappearingMessage]) *DisappearingMessage {
 				return &DisappearingMessage{}
+			}),
+		},
+		PendingMessage: &PendingMessageQuery{
+			BridgeID: bridgeID,
+			MetaType: mt.Message,
+			QueryHelper: dbutil.MakeQueryHelper(db, func(_ *dbutil.QueryHelper[*PendingMessage]) *PendingMessage {
+				return &PendingMessage{Message: (&Message{}).ensureHasMetadata(mt.Message)}
 			}),
 		},
 		Reaction: &ReactionQuery{

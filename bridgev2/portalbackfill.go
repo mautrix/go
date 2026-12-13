@@ -98,7 +98,7 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 			aggressiveDedup = true
 		}
 	}
-	resp.Messages = portal.cutoffMessages(ctx, resp.Messages, aggressiveDedup, true, lastMessage)
+	resp.Messages = portal.cutoffMessages(ctx, source, resp.Messages, aggressiveDedup, true, lastMessage)
 	if len(resp.Messages) == 0 {
 		log.Warn().Msg("No messages left to backfill after cutting off old messages")
 		if lastMessage == nil {
@@ -267,7 +267,7 @@ func (portal *Portal) doBackwardsBackfill(ctx context.Context, source *UserLogin
 			aggressiveDedup = true
 		}
 	}
-	resp.Messages = portal.cutoffMessages(ctx, resp.Messages, aggressiveDedup, false, firstMessage)
+	resp.Messages = portal.cutoffMessages(ctx, source, resp.Messages, aggressiveDedup, false, firstMessage)
 	if len(resp.Messages) == 0 {
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
@@ -317,7 +317,7 @@ func (portal *Portal) fetchThreadBackfill(ctx context.Context, source *UserLogin
 		log.Debug().Msg("No messages to backfill")
 		return nil
 	}
-	resp.Messages = portal.cutoffMessages(ctx, resp.Messages, resp.AggressiveDeduplication, true, anchor)
+	resp.Messages = portal.cutoffMessages(ctx, source, resp.Messages, resp.AggressiveDeduplication, true, anchor)
 	if len(resp.Messages) == 0 {
 		log.Warn().Msg("No messages left to backfill after cutting off old messages")
 		if resp.CompleteCallback != nil {
@@ -349,7 +349,7 @@ func (portal *Portal) doThreadBackfill(ctx context.Context, source *UserLogin, t
 	return nil
 }
 
-func (portal *Portal) cutoffMessages(ctx context.Context, messages []*BackfillMessage, aggressiveDedup, forward bool, lastMessage *database.Message) []*BackfillMessage {
+func (portal *Portal) cutoffMessages(ctx context.Context, source *UserLogin, messages []*BackfillMessage, aggressiveDedup, forward bool, lastMessage *database.Message) []*BackfillMessage {
 	if lastMessage != nil && forward {
 		cutoff := -1
 		var cutoffIDs []networkid.MessageID
@@ -417,7 +417,7 @@ func (portal *Portal) cutoffMessages(ctx context.Context, messages []*BackfillMe
 				continue
 			}
 			if forward && msg.TxnID != "" {
-				wasPending, _ := portal.checkPendingMessage(ctx, msg)
+				wasPending, _ := portal.checkPendingMessage(ctx, source, msg)
 				if wasPending {
 					zerolog.Ctx(ctx).Err(err).
 						Str("transaction_id", string(msg.TxnID)).

@@ -95,6 +95,7 @@ const (
 	getDMPortalQuery                        = getPortalBaseQuery + `WHERE bridge_id=$1 AND room_type='dm' AND receiver=$2 AND other_user_id=$3`
 	getAllPortalsQuery                      = getPortalBaseQuery + `WHERE bridge_id=$1`
 	getChildPortalsQuery                    = getPortalBaseQuery + `WHERE bridge_id=$1 AND parent_id=$2 AND parent_receiver=$3`
+	getAllPortalsWithPendingMessagesQuery   = getPortalBaseQuery + `WHERE bridge_id=$1 AND EXISTS(SELECT 1 FROM pending_message pm WHERE pm.bridge_id=portal.bridge_id AND pm.room_id=portal.id AND pm.room_receiver=portal.receiver)`
 
 	getAllBlockedPortalsQuery = `SELECT id FROM portal WHERE bridge_id=$1 AND receiver=$2 AND user_blocked=true`
 	findPortalReceiverQuery   = `SELECT id, receiver FROM portal WHERE bridge_id=$1 AND id=$2 AND (receiver=$3 OR receiver='') LIMIT 1`
@@ -188,6 +189,10 @@ func (pq *PortalQuery) GetAllWithoutReceiver(ctx context.Context) ([]*Portal, er
 
 func (pq *PortalQuery) GetAll(ctx context.Context) ([]*Portal, error) {
 	return pq.QueryMany(ctx, getAllPortalsQuery, pq.BridgeID)
+}
+
+func (pq *PortalQuery) GetAllWithPendingMessages(ctx context.Context) ([]*Portal, error) {
+	return pq.QueryMany(ctx, getAllPortalsWithPendingMessagesQuery, pq.BridgeID)
 }
 
 func (pq *PortalQuery) GetAllDMsWith(ctx context.Context, otherUserID networkid.UserID) ([]*Portal, error) {

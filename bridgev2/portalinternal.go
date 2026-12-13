@@ -25,6 +25,10 @@ func (portal *Portal) Internal() *PortalInternals {
 	return (*PortalInternals)(portal)
 }
 
+func (portal *PortalInternals) LoadPendingMessages(ctx context.Context) {
+	(*Portal)(portal).loadPendingMessages(ctx)
+}
+
 func (portal *PortalInternals) UpdateLogger() {
 	(*Portal)(portal).updateLogger()
 }
@@ -89,6 +93,10 @@ func (portal *PortalInternals) CallReadReceiptHandler(ctx context.Context, login
 	(*Portal)(portal).callReadReceiptHandler(ctx, login, rrClient, evt, userPortal)
 }
 
+func (portal *PortalInternals) SaveLastRead(ctx context.Context, login *UserLogin, ts time.Time) {
+	(*Portal)(portal).saveLastRead(ctx, login, ts)
+}
+
 func (portal *PortalInternals) StartDisappearingAfterRead(ctx context.Context, source *UserLogin, readUpTo, timestamp time.Time, fromMe bool) {
 	(*Portal)(portal).startDisappearingAfterRead(ctx, source, readUpTo, timestamp, fromMe)
 }
@@ -125,8 +133,16 @@ func (portal *PortalInternals) PendingMessageTimeoutLoop(ctx context.Context, cf
 	(*Portal)(portal).pendingMessageTimeoutLoop(ctx, cfg)
 }
 
+func (portal *PortalInternals) IsOutgoingMessagePending(mxid id.EventID) bool {
+	return (*Portal)(portal).isOutgoingMessagePending(mxid)
+}
+
 func (portal *PortalInternals) CheckPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) (stillPending bool) {
 	return (*Portal)(portal).checkPendingMessages(ctx, cfg)
+}
+
+func (portal *PortalInternals) DeletePendingMessage(ctx context.Context, txnID networkid.TransactionID) {
+	(*Portal)(portal).deletePendingMessage(ctx, txnID)
 }
 
 func (portal *PortalInternals) HandleMatrixEdit(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event, content *event.MessageEventContent, caps *event.RoomFeatures) EventHandlingResult {
@@ -147,6 +163,10 @@ func (portal *PortalInternals) HandleMatrixAcceptMessageRequest(ctx context.Cont
 
 func (portal *PortalInternals) AutoAcceptMessageRequest(ctx context.Context, evt *event.Event, sender *UserLogin, origSender *OrigSender, caps *event.RoomFeatures) error {
 	return (*Portal)(portal).autoAcceptMessageRequest(ctx, evt, sender, origSender, caps)
+}
+
+func (portal *PortalInternals) HandleMatrixBlockUser(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event) EventHandlingResult {
+	return (*Portal)(portal).handleMatrixBlockUser(ctx, sender, origSender, evt)
 }
 
 func (portal *PortalInternals) HandleMatrixDeleteChat(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event) EventHandlingResult {
@@ -177,6 +197,10 @@ func (portal *PortalInternals) HandleRemoteEvent(ctx context.Context, source *Us
 	return (*Portal)(portal).handleRemoteEvent(ctx, source, evtType, evt)
 }
 
+func (portal *PortalInternals) CallPostHandler(ctx context.Context, evt RemoteEvent, res EventHandlingResult) EventHandlingResult {
+	return (*Portal)(portal).callPostHandler(ctx, evt, res)
+}
+
 func (portal *PortalInternals) EnsureFunctionalMember(ctx context.Context, ghost *Ghost) {
 	(*Portal)(portal).ensureFunctionalMember(ctx, ghost)
 }
@@ -193,12 +217,24 @@ func (portal *PortalInternals) ApplyRelationMeta(ctx context.Context, content *e
 	(*Portal)(portal).applyRelationMeta(ctx, content, replyTo, threadRoot, prevThreadEvent)
 }
 
+func (portal *PortalInternals) SendRemoteEventToMatrix(ctx context.Context, source *UserLogin, intent MatrixAPI, eventType event.Type, content *event.Content, extra *MatrixSendExtra) (*mautrix.RespSendEvent, error) {
+	return (*Portal)(portal).sendRemoteEventToMatrix(ctx, source, intent, eventType, content, extra)
+}
+
+func (portal *PortalInternals) CutOffLongMessage(ctx context.Context, content *event.Content) {
+	(*Portal)(portal).cutOffLongMessage(ctx, content)
+}
+
+func (portal *PortalInternals) AddPowerLevelContext(ctx context.Context, evt *zerolog.Event, sender id.UserID, evtType event.Type) {
+	(*Portal)(portal).addPowerLevelContext(ctx, evt, sender, evtType)
+}
+
 func (portal *PortalInternals) SendConvertedMessage(ctx context.Context, source *UserLogin, id networkid.MessageID, intent MatrixAPI, senderID networkid.UserID, converted *ConvertedMessage, ts time.Time, streamOrder int64, logContext func(*zerolog.Event) *zerolog.Event, save bool) ([]*database.Message, EventHandlingResult) {
 	return (*Portal)(portal).sendConvertedMessage(ctx, source, id, intent, senderID, converted, ts, streamOrder, logContext, save)
 }
 
-func (portal *PortalInternals) CheckPendingMessage(ctx context.Context, evt RemoteMessage) (bool, *database.Message) {
-	return (*Portal)(portal).checkPendingMessage(ctx, evt)
+func (portal *PortalInternals) CheckPendingMessage(ctx context.Context, source *UserLogin, evt RemoteMessage) (bool, *database.Message) {
+	return (*Portal)(portal).checkPendingMessage(ctx, source, evt)
 }
 
 func (portal *PortalInternals) HandleRemoteUpsert(ctx context.Context, source *UserLogin, evt RemoteMessageUpsert, existing []*database.Message) (handleRes EventHandlingResult, continueHandling bool) {
@@ -349,6 +385,10 @@ func (portal *PortalInternals) UpdateParent(ctx context.Context, newParentID net
 	return (*Portal)(portal).updateParent(ctx, newParentID, source)
 }
 
+func (portal *PortalInternals) UpdateParentWithoutRoom(ctx context.Context, source *UserLogin, evt RemoteChatInfoChange) bool {
+	return (*Portal)(portal).updateParentWithoutRoom(ctx, source, evt)
+}
+
 func (portal *PortalInternals) LockedUpdateInfoFromGhost(ctx context.Context, ghost *Ghost) {
 	(*Portal)(portal).lockedUpdateInfoFromGhost(ctx, ghost)
 }
@@ -389,6 +429,18 @@ func (portal *PortalInternals) DoForwardBackfill(ctx context.Context, source *Us
 	return (*Portal)(portal).doForwardBackfill(ctx, source, lastMessage, bundledData)
 }
 
+func (portal *PortalInternals) SeedBackfillTaskFromForward(ctx context.Context, resp *FetchMessagesResponse) {
+	(*Portal)(portal).seedBackfillTaskFromForward(ctx, resp)
+}
+
+func (portal *PortalInternals) IsPastUnreadThreshold(messages []*BackfillMessage) bool {
+	return (*Portal)(portal).isPastUnreadThreshold(messages)
+}
+
+func (portal *PortalInternals) MarkBackfillReadUpTo(ctx context.Context, source *UserLogin, resp *FetchMessagesResponse) {
+	(*Portal)(portal).markBackfillReadUpTo(ctx, source, resp)
+}
+
 func (portal *PortalInternals) DoBackwardsBackfill(ctx context.Context, source *UserLogin, task *database.BackfillTask, resp *FetchMessagesResponse) (bool, error) {
 	return (*Portal)(portal).doBackwardsBackfill(ctx, source, task, resp)
 }
@@ -401,8 +453,8 @@ func (portal *PortalInternals) DoThreadBackfill(ctx context.Context, source *Use
 	return (*Portal)(portal).doThreadBackfill(ctx, source, threadID)
 }
 
-func (portal *PortalInternals) CutoffMessages(ctx context.Context, messages []*BackfillMessage, aggressiveDedup, forward bool, lastMessage *database.Message) []*BackfillMessage {
-	return (*Portal)(portal).cutoffMessages(ctx, messages, aggressiveDedup, forward, lastMessage)
+func (portal *PortalInternals) CutoffMessages(ctx context.Context, source *UserLogin, messages []*BackfillMessage, aggressiveDedup, forward bool, lastMessage *database.Message) []*BackfillMessage {
+	return (*Portal)(portal).cutoffMessages(ctx, source, messages, aggressiveDedup, forward, lastMessage)
 }
 
 func (portal *PortalInternals) SendBackfill(ctx context.Context, source *UserLogin, messages []*BackfillMessage, forceForward, markRead, inThread bool, done func()) error {

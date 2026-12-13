@@ -387,6 +387,16 @@ type OutgoingTimeoutSuppressingNetworkAPI interface {
 	SuppressOutgoingTimeouts() bool
 }
 
+// RemoteEchoHandlingNetworkAPI is an optional interface that network connectors can implement to handle
+// remote echoes of pending messages that don't have a [RemoteEchoHandler], such as ones restored from the
+// database after a restart.
+type RemoteEchoHandlingNetworkAPI interface {
+	NetworkAPI
+	// HandleRemoteEcho is called on the user login that received the remote echo.
+	// The return values have the same meaning as in [RemoteEchoHandler].
+	HandleRemoteEcho(evt RemoteMessage, dbMessage *database.Message) (saveMessage bool, statusErr error)
+}
+
 // MatrixSendError contains the details of a failed attempt to send a remote event to Matrix.
 type MatrixSendError struct {
 	Portal    *Portal
