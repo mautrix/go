@@ -74,6 +74,8 @@ type RTCMemberEventContent struct {
 	Member      RTCMember            `json:"member"`
 	Application *RTCApplication      `json:"application,omitempty"`
 	Transports  *RTCMemberTransports `json:"transports,omitempty"`
+	// Why the member left, for leaves after joining.
+	LeaveReason *RTCLeaveReason `json:"leave_reason,omitempty"`
 	// Must be the same as Member.ID.
 	StickyKey string `json:"sticky_key"`
 }
@@ -82,6 +84,17 @@ type RTCMember struct {
 	ID         string        `json:"id"`
 	Membership RTCMembership `json:"membership"`
 }
+
+type RTCLeaveReason struct {
+	Code   string `json:"code"`
+	Reason string `json:"reason,omitempty"`
+}
+
+const (
+	RTCLeaveCodeLeave        = "leave"
+	RTCLeaveCodeDelayedLeave = "delayed_leave"
+	RTCLeaveCodeSlotClosed   = "slot_closed"
+)
 
 type RTCMemberTransports struct {
 	Published    []RTCTransport `json:"published"`
