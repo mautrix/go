@@ -58,6 +58,8 @@ bridge:
     # Should room mute status only be synced when creating the portal?
     # If false, mutes are also synced when they change on the remote network, like tags.
     mute_only_on_create: true
+    # Should mutes be bridged to Matrix at all?
+    bridge_mute: true
     # Should the bridge check the db to ensure that incoming events haven't been handled before
     deduplicate_matrix_messages: false
     # Size of the portal event buffer. Don't touch if you don't know what it means.
