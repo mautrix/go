@@ -5470,7 +5470,7 @@ func (portal *Portal) updateUserLocalInfo(ctx context.Context, info *UserLocalPo
 		prev = database.UserPortalFor(source.UserLogin, portal.PortalKey)
 	}
 	update := prev.CopyWithoutValues()
-	if info.MutedUntil != nil {
+	if info.MutedUntil != nil && portal.Bridge.Config.BridgeMute {
 		mutedUntil := normalizeMutedUntil(*info.MutedUntil)
 		known := !prev.MutedUntil.IsZero()
 		if !known || !normalizeMutedUntil(prev.MutedUntil).Equal(mutedUntil) || didJustCreate {
