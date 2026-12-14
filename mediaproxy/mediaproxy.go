@@ -89,9 +89,8 @@ func (d *GetMediaResponseData) WithEncryption(crypto *attachment.EncryptedFile) 
 	dCopy := *d
 	dCopy.Reader = crypto.EncryptStream(dCopy.Reader)
 	dCopy.ContentType = "application/octet-stream"
-	if crypto.Version != attachment.VersionAES256CTR {
-		// Other encryption algorithms may change the content length
-		dCopy.ContentLength = 0
+	if dCopy.ContentLength > 0 {
+		dCopy.ContentLength = max(crypto.EncryptedLength(dCopy.ContentLength), 0)
 	}
 	dCopy.encryption = crypto
 	return &dCopy
