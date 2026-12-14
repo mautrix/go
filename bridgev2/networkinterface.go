@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -568,6 +569,45 @@ type BackfillReaction struct {
 	DBMetadata   any
 }
 
+// BackfillPollVote is a vote on a poll that is included in a backfilled message.
+type BackfillPollVote struct {
+	// The network ID of the vote. It's stored as a message, so it shouldn't collide with message IDs.
+	ID networkid.MessageID
+	// Optional part of the message that the vote targets.
+	// If nil, the vote targets the first part of the message.
+	TargetPart *networkid.PartID
+	// Optional timestamp for the vote.
+	// If unset, the vote will have a fake timestamp that is slightly after the message timestamp.
+	Timestamp time.Time
+
+	Sender EventSender
+	// The IDs of the selected answers.
+	Answers      []string
+	ExtraContent map[string]any
+	DBMetadata   any
+}
+
+func (vote *BackfillPollVote) toConvertedMessage(target id.EventID) *ConvertedMessage {
+	extra := make(map[string]any, len(vote.ExtraContent)+1)
+	maps.Copy(extra, vote.ExtraContent)
+	extra["org.matrix.msc3381.poll.response"] = map[string]any{
+		"answers": vote.Answers,
+	}
+	return &ConvertedMessage{
+		Parts: []*ConvertedMessagePart{{
+			Type: event.EventUnstablePollResponse,
+			Content: &event.MessageEventContent{
+				RelatesTo: &event.RelatesTo{
+					Type:    event.RelReference,
+					EventID: target,
+				},
+			},
+			Extra:      extra,
+			DBMetadata: vote.DBMetadata,
+		}},
+	}
+}
+
 // BackfillMessage is an individual message in a history pagination request.
 type BackfillMessage struct {
 	*ConvertedMessage
@@ -577,6 +617,7 @@ type BackfillMessage struct {
 	Timestamp   time.Time
 	StreamOrder int64
 	Reactions   []*BackfillReaction
+	PollVotes   []*BackfillPollVote
 
 	ShouldBackfillThread bool
 	LastThreadMessage    networkid.MessageID
