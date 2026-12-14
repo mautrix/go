@@ -192,9 +192,9 @@ func (as *ASIntent) MarkThreadRead(ctx context.Context, roomID id.RoomID, eventI
 	} else {
 		err = as.Matrix().SetReadMarkers(ctx, roomID, &req)
 		if err == nil && as.Matrix().IsCustomPuppet && as.Connector.Config.Homeserver.Software != bridgeconfig.SoftwareHungry {
-			err = as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, &event.MarkedUnreadEventContent{
+			err = as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, as.Matrix().AddDoublePuppetValue(&event.MarkedUnreadEventContent{
 				Unread: false,
-			})
+			}))
 		}
 	}
 	return
