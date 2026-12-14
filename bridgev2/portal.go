@@ -920,6 +920,10 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	// Copy logger because many of the handlers will use UpdateContext
 	ctx = log.With().Str("login_id", string(login.ID)).Logger().WithContext(ctx)
 
+	if origSender != nil && evt.Type.IsAccountData() {
+		log.Debug().Msg("Ignoring account data from relayed user")
+		return EventHandlingResultIgnored
+	}
 	if origSender == nil && portal.Bridge.Network.GetCapabilities().ImplicitReadReceipts && !evt.Type.IsAccountData() && evt.Type != event.StateMember {
 		rrLog := log.With().Str("subaction", "implicit read receipt").Logger()
 		rrCtx := rrLog.WithContext(ctx)
