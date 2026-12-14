@@ -196,8 +196,8 @@ database:
     max_idle_conns: 1
     # Maximum connection idle time and lifetime before they're closed. Disabled if null.
     # Parsed with https://pkg.go.dev/time#ParseDuration
-    max_conn_idle_time: null
-    max_conn_lifetime: null
+    conn_max_idle_time: null
+    conn_max_lifetime: null
 
 # Homeserver details.
 homeserver:

@@ -83,8 +83,16 @@ func doUpgrade(helper up.Helper) {
 	helper.Copy(up.Str, "database", "uri")
 	helper.Copy(up.Int, "database", "max_open_conns")
 	helper.Copy(up.Int, "database", "max_idle_conns")
-	helper.Copy(up.Str|up.Null, "database", "max_conn_idle_time")
-	helper.Copy(up.Str|up.Null, "database", "max_conn_lifetime")
+	if val, ok := helper.Get(up.Str, "database", "max_conn_idle_time"); ok && helper.GetNode("database", "conn_max_idle_time") == nil {
+		helper.Set(up.Str, val, "database", "conn_max_idle_time")
+	} else {
+		helper.Copy(up.Str|up.Null, "database", "conn_max_idle_time")
+	}
+	if val, ok := helper.Get(up.Str, "database", "max_conn_lifetime"); ok && helper.GetNode("database", "conn_max_lifetime") == nil {
+		helper.Set(up.Str, val, "database", "conn_max_lifetime")
+	} else {
+		helper.Copy(up.Str|up.Null, "database", "conn_max_lifetime")
+	}
 
 	helper.Copy(up.Str, "homeserver", "address")
 	helper.Copy(up.Str, "homeserver", "domain")

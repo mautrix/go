@@ -115,8 +115,10 @@ func doMigrateLegacy(helper up.Helper, python bool) {
 		CopyToOtherLocation(helper, up.Str, []string{"appservice", "database", "uri"}, []string{"database", "uri"})
 		CopyToOtherLocation(helper, up.Int, []string{"appservice", "database", "max_open_conns"}, []string{"database", "max_open_conns"})
 		CopyToOtherLocation(helper, up.Int, []string{"appservice", "database", "max_idle_conns"}, []string{"database", "max_idle_conns"})
-		CopyToOtherLocation(helper, up.Int, []string{"appservice", "database", "max_conn_idle_time"}, []string{"database", "max_conn_idle_time"})
-		CopyToOtherLocation(helper, up.Int, []string{"appservice", "database", "max_conn_lifetime"}, []string{"database", "max_conn_lifetime"})
+		CopyToOtherLocation(helper, up.Str, []string{"appservice", "database", "max_conn_idle_time"}, []string{"database", "conn_max_idle_time"})
+		CopyToOtherLocation(helper, up.Str, []string{"appservice", "database", "conn_max_idle_time"}, []string{"database", "conn_max_idle_time"})
+		CopyToOtherLocation(helper, up.Str, []string{"appservice", "database", "max_conn_lifetime"}, []string{"database", "conn_max_lifetime"})
+		CopyToOtherLocation(helper, up.Str, []string{"appservice", "database", "conn_max_lifetime"}, []string{"database", "conn_max_lifetime"})
 	}
 
 	if python {
