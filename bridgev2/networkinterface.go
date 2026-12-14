@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -33,6 +34,13 @@ type ConvertedMessagePart struct {
 	Extra      map[string]any
 	DBMetadata any
 	DontBridge bool
+}
+
+func (cmp *ConvertedMessagePart) ToForward() *event.MSC4553Forwarded {
+	return (&event.Event{
+		Type:    cmp.Type,
+		Content: event.Content{Parsed: cmp.Content, Raw: cmp.Extra},
+	}).ToForward()
 }
 
 func (cmp *ConvertedMessagePart) ToEditPart(part *database.Message) *ConvertedEditPart {
@@ -476,6 +484,22 @@ type NetworkAPIWithUserID interface {
 	GetUserID() networkid.UserID
 }
 
+// ChallengeProvidingNetworkAPI is an optional interface for network clients where the remote network
+// can ask the user to complete an interactive check (e.g. a captcha) on an existing login.
+//
+// Connectors that implement this should set [status.InfoKeyChallenge] in their bridge state while
+// a challenge is pending, so that clients know to call the challenge provisioning endpoint.
+type ChallengeProvidingNetworkAPI interface {
+	NetworkAPI
+	// Challenge returns a login process for resolving the pending challenge, or nil if there isn't one.
+	// It's called on every challenge request, including when an existing process is reused and the new one
+	// is cancelled right away, so it must be cheap and must not invalidate other processes.
+	//
+	// The process must not create a new login or log out the existing one, even if it's cancelled.
+	// When the challenge is resolved, the final step must be a complete step with this login's ID.
+	Challenge(ctx context.Context) (LoginProcess, error)
+}
+
 type ConnectBackgroundParams struct {
 	// RawData is the raw data in the push that triggered the background connection.
 	RawData jsontext.Value
@@ -545,6 +569,45 @@ type BackfillReaction struct {
 	DBMetadata   any
 }
 
+// BackfillPollVote is a vote on a poll that is included in a backfilled message.
+type BackfillPollVote struct {
+	// The network ID of the vote. It's stored as a message, so it shouldn't collide with message IDs.
+	ID networkid.MessageID
+	// Optional part of the message that the vote targets.
+	// If nil, the vote targets the first part of the message.
+	TargetPart *networkid.PartID
+	// Optional timestamp for the vote.
+	// If unset, the vote will have a fake timestamp that is slightly after the message timestamp.
+	Timestamp time.Time
+
+	Sender EventSender
+	// The IDs of the selected answers.
+	Answers      []string
+	ExtraContent map[string]any
+	DBMetadata   any
+}
+
+func (vote *BackfillPollVote) toConvertedMessage(target id.EventID) *ConvertedMessage {
+	extra := make(map[string]any, len(vote.ExtraContent)+1)
+	maps.Copy(extra, vote.ExtraContent)
+	extra["org.matrix.msc3381.poll.response"] = map[string]any{
+		"answers": vote.Answers,
+	}
+	return &ConvertedMessage{
+		Parts: []*ConvertedMessagePart{{
+			Type: event.EventUnstablePollResponse,
+			Content: &event.MessageEventContent{
+				RelatesTo: &event.RelatesTo{
+					Type:    event.RelReference,
+					EventID: target,
+				},
+			},
+			Extra:      extra,
+			DBMetadata: vote.DBMetadata,
+		}},
+	}
+}
+
 // BackfillMessage is an individual message in a history pagination request.
 type BackfillMessage struct {
 	*ConvertedMessage
@@ -554,6 +617,7 @@ type BackfillMessage struct {
 	Timestamp   time.Time
 	StreamOrder int64
 	Reactions   []*BackfillReaction
+	PollVotes   []*BackfillPollVote
 
 	ShouldBackfillThread bool
 	LastThreadMessage    networkid.MessageID

@@ -85,6 +85,7 @@ type BridgeConfig struct {
 	TagOnlyOnCreate               bool               `yaml:"tag_only_on_create"`
 	OnlyBridgeTags                []event.RoomTag    `yaml:"only_bridge_tags"`
 	MuteOnlyOnCreate              bool               `yaml:"mute_only_on_create"`
+	BridgeMute                    bool               `yaml:"bridge_mute"`
 	DeduplicateMatrixMessages     bool               `yaml:"deduplicate_matrix_messages"`
 	PortalEventBuffer             int                `yaml:"portal_event_buffer"`
 	CrossRoomReplies              bool               `yaml:"cross_room_replies"`

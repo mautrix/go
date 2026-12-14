@@ -266,7 +266,11 @@ func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandl
 			Msg("Failed to get portal to handle remote event")
 		return EventHandlingResultFailed.WithError(fmt.Errorf("failed to get portal: %w", err))
 	} else if portal == nil {
-		log.Warn().
+		level := zerolog.WarnLevel
+		if onlyForExisting {
+			level = zerolog.DebugLevel
+		}
+		log.WithLevel(level).
 			Stringer("event_type", evtType).
 			Object("portal_key", key).
 			Bool("uncertain_receiver", isUncertain).

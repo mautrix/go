@@ -124,9 +124,10 @@ type MessageEventContent struct {
 	GalleryItems            []*MessageEventContent `json:"items,omitempty"`
 
 	// Edits and relations
-	NewContent *MessageEventContent `json:"m.new_content,omitzero"`
-	RelatesTo  *RelatesTo           `json:"m.relates_to,omitzero"`
-	Mentions   *Mentions            `json:"m.mentions,omitzero"`
+	NewContent   *MessageEventContent  `json:"m.new_content,omitzero"`
+	RelatesTo    *RelatesTo            `json:"m.relates_to,omitzero"`
+	Mentions     *Mentions             `json:"m.mentions,omitzero"`
+	LinkPreviews []*BundledLinkPreview `json:"m.url_previews,omitzero"`
 
 	replyFallbackRemoved bool
 
@@ -151,6 +152,7 @@ type MessageEventContent struct {
 	MSC3245Voice *MSC3245Voice `json:"org.matrix.msc3245.voice,omitzero"`
 
 	MSC4391BotCommand *MSC4391BotCommandInput `json:"org.matrix.msc4391.command,omitzero"`
+	MSC4553Forwarded  *MSC4553Forwarded       `json:"org.matrix.msc4553.forwarded,omitzero"`
 }
 
 func (content *MessageEventContent) GetCapMsgType() CapabilityMsgType {

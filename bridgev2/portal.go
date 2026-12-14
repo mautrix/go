@@ -3208,6 +3208,16 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	textContent := msg
 	if msg.NewContent != nil {
 		textContent = msg.NewContent
+	} else if msg.MSC4553Forwarded != nil {
+		msg.MinimizeForwardedFallback()
+		if newSize := messageContentSize(content, msg); newSize <= limit {
+			zerolog.Ctx(ctx).Debug().
+				Int("original_size", origSize).
+				Int("new_size", newSize).
+				Msg("Cut off forwarded message fallback header to fit within event size limit")
+			return
+		}
+		textContent = msg.MSC4553Forwarded.Content
 	}
 	for _, mentions := range []*event.Mentions{msg.Mentions, textContent.Mentions} {
 		if mentions != nil {
@@ -3217,9 +3227,12 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	if textContent.FormattedBody != "" && len(textContent.Body) > 500 {
 		textContent.Body = truncateMessageText(textContent.Body, 500, false) + "[...]"
 	}
-	previews := len(textContent.BeeperLinkPreviews)
+	previews := len(textContent.BeeperLinkPreviews) + len(textContent.LinkPreviews)
 	for len(textContent.BeeperLinkPreviews) > 0 && messageContentSize(content, msg) > limit {
 		textContent.BeeperLinkPreviews = textContent.BeeperLinkPreviews[:len(textContent.BeeperLinkPreviews)-1]
+	}
+	for len(textContent.LinkPreviews) > 0 && messageContentSize(content, msg) > limit {
+		textContent.LinkPreviews = textContent.LinkPreviews[:len(textContent.LinkPreviews)-1]
 	}
 	if excess := messageContentSize(content, msg) - limit; excess > 0 {
 		if textContent.FormattedBody != "" {
@@ -3232,7 +3245,7 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	evt := zerolog.Ctx(ctx).Warn().
 		Int("original_size", origSize).
 		Int("new_size", newSize).
-		Int("dropped_link_previews", previews-len(textContent.BeeperLinkPreviews))
+		Int("dropped_link_previews", previews-len(textContent.BeeperLinkPreviews)-len(textContent.LinkPreviews))
 	if newSize > limit {
 		evt = evt.
 			Int("limit", limit).
@@ -5457,7 +5470,7 @@ func (portal *Portal) updateUserLocalInfo(ctx context.Context, info *UserLocalPo
 		prev = database.UserPortalFor(source.UserLogin, portal.PortalKey)
 	}
 	update := prev.CopyWithoutValues()
-	if info.MutedUntil != nil {
+	if info.MutedUntil != nil && portal.Bridge.Config.BridgeMute {
 		mutedUntil := normalizeMutedUntil(*info.MutedUntil)
 		known := !prev.MutedUntil.IsZero()
 		if !known || !normalizeMutedUntil(prev.MutedUntil).Equal(mutedUntil) || didJustCreate {

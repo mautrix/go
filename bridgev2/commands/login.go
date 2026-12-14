@@ -65,7 +65,7 @@ func fnLogin(ce *Event) {
 			return
 		}
 		reauth = ce.Bridge.GetCachedUserLoginByID(networkid.UserLoginID(ce.Args[0]))
-		if reauth == nil {
+		if reauth == nil || reauth.UserMXID != ce.User.MXID {
 			ce.Reply("Login `%s` not found", ce.Args[0])
 			return
 		}

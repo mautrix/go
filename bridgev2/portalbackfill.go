@@ -622,6 +622,58 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 		out.DBReactions = append(out.DBReactions, dbReaction)
 		out.Extras = append(out.Extras, &MatrixSendExtra{ReactionMeta: dbReaction})
 	}
+	for _, vote := range msg.PollVotes {
+		if vote == nil || vote.ID == "" {
+			continue
+		}
+		voteIntent, ok := portal.GetIntentFor(ctx, vote.Sender, source, RemoteEventMessage)
+		if !ok {
+			continue
+		}
+		if vote.TargetPart == nil {
+			vote.TargetPart = &partIDs[0]
+		}
+		targetPart, ok := partMap[*vote.TargetPart]
+		if !ok || targetPart.HasFakeMXID() {
+			continue
+		}
+		if vote.Timestamp.IsZero() {
+			vote.Timestamp = msg.Timestamp.Add(10 * time.Millisecond)
+		}
+		existing, err := portal.Bridge.DB.Message.GetFirstPartByID(ctx, portal.Receiver, vote.ID)
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Str("vote_id", string(vote.ID)).Msg("Failed to check for existing poll vote")
+			continue
+		} else if existing != nil {
+			continue
+		}
+		part := vote.toConvertedMessage(targetPart.MXID).Parts[0]
+		evtID := portal.Bridge.Matrix.GenerateDeterministicEventID(portal.MXID, portal.PortalKey, vote.ID, part.ID)
+		dbMessage := &database.Message{
+			ID:               vote.ID,
+			PartID:           part.ID,
+			MXID:             evtID,
+			Room:             portal.PortalKey,
+			SenderID:         vote.Sender.Sender,
+			SenderMXID:       voteIntent.GetMXID(),
+			Timestamp:        vote.Timestamp,
+			Metadata:         part.DBMetadata,
+			IsDoublePuppeted: voteIntent.IsDoublePuppet(),
+		}
+		out.Events = append(out.Events, &event.Event{
+			Sender:    voteIntent.GetMXID(),
+			Type:      part.Type,
+			Timestamp: vote.Timestamp.UnixMilli(),
+			ID:        evtID,
+			RoomID:    portal.MXID,
+			Content: event.Content{
+				Parsed: part.Content,
+				Raw:    part.Extra,
+			},
+		})
+		out.Extras = append(out.Extras, &MatrixSendExtra{MessageMeta: dbMessage, StreamOrder: msg.StreamOrder})
+		out.DBMessages = append(out.DBMessages, dbMessage)
+	}
 	if firstPart != nil && !inThread && portal.Bridge.Config.Backfill.Threads.MaxInitialMessages > 0 && msg.ShouldBackfillThread {
 		portal.fetchThreadInsideBatch(ctx, source, firstPart, out)
 	}
@@ -781,6 +833,7 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 					},
 				)
 			}
+			portal.sendLegacyBackfillPollVotes(ctx, source, msg, dbMessages)
 		}
 	}
 	if markRead && lastPart != "" {
@@ -794,4 +847,50 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 		}
 	}
 	return nil
+}
+
+func (portal *Portal) sendLegacyBackfillPollVotes(ctx context.Context, source *UserLogin, msg *BackfillMessage, dbMessages []*database.Message) {
+	for _, vote := range msg.PollVotes {
+		if ctx.Err() != nil {
+			return
+		}
+		if vote == nil || vote.ID == "" {
+			continue
+		}
+		voteIntent, ok := portal.GetIntentFor(ctx, vote.Sender, source, RemoteEventMessage)
+		if !ok {
+			continue
+		}
+		targetPart := dbMessages[0]
+		if vote.TargetPart != nil {
+			targetPartIdx := slices.IndexFunc(dbMessages, func(dbMsg *database.Message) bool {
+				return dbMsg.PartID == *vote.TargetPart
+			})
+			if targetPartIdx == -1 {
+				continue
+			}
+			targetPart = dbMessages[targetPartIdx]
+		}
+		if targetPart.HasFakeMXID() {
+			continue
+		}
+		existing, err := portal.Bridge.DB.Message.GetFirstPartByID(ctx, portal.Receiver, vote.ID)
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Str("vote_id", string(vote.ID)).Msg("Failed to check for existing poll vote")
+			continue
+		} else if existing != nil {
+			continue
+		}
+		ts := vote.Timestamp
+		if ts.IsZero() {
+			ts = msg.Timestamp.Add(10 * time.Millisecond)
+		}
+		portal.sendConvertedMessage(ctx, source, vote.ID, voteIntent, vote.Sender.Sender, vote.toConvertedMessage(targetPart.MXID), ts, msg.StreamOrder, func(z *zerolog.Event) *zerolog.Event {
+			return z.
+				Str("message_id", string(vote.ID)).
+				Str("target_message_id", string(msg.ID)).
+				Any("sender_id", vote.Sender).
+				Time("message_ts", ts)
+		}, true)
+	}
 }
