@@ -634,7 +634,7 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 			vote.TargetPart = &partIDs[0]
 		}
 		targetPart, ok := partMap[*vote.TargetPart]
-		if !ok {
+		if !ok || targetPart.HasFakeMXID() {
 			continue
 		}
 		if vote.Timestamp.IsZero() {
