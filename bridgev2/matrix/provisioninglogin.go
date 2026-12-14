@@ -476,11 +476,19 @@ func (prov *ProvisioningAPI) doLoginStep(
 		} else if currentStep.Type == bridgev2.LoginStepTypeClientHTTP && sm.started && sm.stepResult != nil &&
 			sm.stepResult.step != nil && sm.stepResult.step.StepID == expectedID && sm.stepResult.step.Type == expectedType &&
 			(expectedTxnID == "" || sm.stepResult.step.TxnID == expectedTxnID) {
+			if sm.pendingHTTP != nil {
+				log.Debug().
+					Str("executing_step_id", expectedID).
+					Object("next_step", currentStep).
+					Msg("Login step requested executing step ID, returning pending client HTTP request")
+				return errReturnCurrentStep
+			}
 			log.Debug().
 				Str("executing_step_id", expectedID).
-				Object("next_step", currentStep).
-				Msg("Login step requested executing step ID, returning pending client HTTP request")
-			return errReturnCurrentStep
+				Msg("Login step requested executing step ID, waiting for next step")
+			stepWaitChan = sm.wait
+			stepResult = sm.stepResult
+			return nil
 		}
 		if currentStep.StepID != expectedID {
 			return mautrix.MBadState.WithMessage("Step ID does not match")
