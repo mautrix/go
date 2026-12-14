@@ -34,7 +34,7 @@ func TestGetMediaResponseData_WithEncryption_ContentLength(t *testing.T) {
 			require.NoError(t, resp.Reader.Close())
 			assert.Equal(t, n, resp.GetContentLength())
 
-			decrypted, err := crypto.Decrypt(buf.Bytes())
+			decrypted, err := crypto.ToFLOE().DecryptInPlace(buf.Bytes())
 			require.NoError(t, err)
 			assert.Equal(t, data, decrypted)
 		})
