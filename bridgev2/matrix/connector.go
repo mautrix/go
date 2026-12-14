@@ -172,6 +172,9 @@ func (br *Connector) Init(bridge *bridgev2.Bridge) {
 		event.BeeperDeleteChat,
 		event.BeeperBlockUser,
 		event.BeeperAcceptMessageRequest,
+		event.AccountDataMarkedUnread,
+		event.AccountDataRoomTags,
+		event.AccountDataBeeperMute,
 	} {
 		br.EventProcessor.On(evtType, br.handleRoomEvent)
 	}
