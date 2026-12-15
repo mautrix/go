@@ -822,7 +822,7 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 					continue
 				}
 				portal.sendConvertedReaction(
-					ctx, reaction.Sender.Sender, reactionIntent, targetPart, reaction.EmojiID, reaction.Emoji,
+					ctx, source, reaction.Sender.Sender, reactionIntent, targetPart, reaction.EmojiID, reaction.Emoji,
 					reaction.Timestamp, reaction.DBMetadata, reaction.ExtraContent,
 					func(z *zerolog.Event) *zerolog.Event {
 						return z.
