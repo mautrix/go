@@ -59,6 +59,15 @@ func (sm *stepManager) GetNext() (*bridgev2.LoginStep, error) {
 	return sm.next, sm.err
 }
 
+func (sm *stepManager) getStepResult(stepResult *stepExecutionResult) (*bridgev2.LoginStep, error) {
+	sm.lock.Lock()
+	defer sm.lock.Unlock()
+	if stepResult != nil && stepResult.err != nil {
+		return nil, stepResult.err
+	}
+	return sm.next, sm.err
+}
+
 func (sm *stepManager) WithLock(fn func(*stepManager) error) error {
 	sm.lock.Lock()
 	defer sm.lock.Unlock()
@@ -444,9 +453,13 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 			return sm.err
 		}
 		currentStep = sm.next
-		if currentStep.Type == bridgev2.LoginStepTypeClientHTTP && sm.stepCancel != nil && sm.stepResult != nil &&
-			sm.stepResult.step != nil && sm.stepResult.step.StepID == expectedID {
-			currentStep = sm.stepResult.step
+		if currentStep.Type == bridgev2.LoginStepTypeClientHTTP {
+			if (sm.stepCancel != nil || sm.cancelling) && sm.stepResult != nil &&
+				sm.stepResult.step != nil && sm.stepResult.step.StepID == expectedID {
+				currentStep = sm.stepResult.step
+			} else {
+				return mautrix.MBadState.WithMessage("Step ID does not match")
+			}
 		} else if sm.prev != nil && expectedTxnID != "" && sm.prev.TxnID == expectedTxnID {
 			return errReturnCurrentStep
 		}
@@ -473,6 +486,10 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 		}
 
 		if sm.cancelling {
+			if sm.next.Type == bridgev2.LoginStepTypeClientHTTP && sm.pendingHTTP != nil {
+				currentStep = sm.next
+				return errReturnCurrentStep
+			}
 			stepWaitChan = sm.wait
 			stepResult = sm.stepResult
 			return nil
@@ -502,8 +519,8 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 	if stepWaitChan != nil {
 		select {
 		case <-stepWaitChan:
-			if stepResult != nil && stepResult.err != nil && !errors.Is(stepResult.err, bridgev2.ErrLoginStepCancelled) {
-				return nil, stepResult.err
+			if _, stepErr := login.step.getStepResult(stepResult); stepErr != nil && !errors.Is(stepErr, bridgev2.ErrLoginStepCancelled) {
+				return nil, stepErr
 			}
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -523,7 +540,7 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 		sm.started = true
 		sm.cancelling = true
 		sm.wait = make(chan struct{})
-		sm.stepResult = &stepExecutionResult{}
+		sm.stepResult = &stepExecutionResult{step: currentStep}
 		stepWaitChan = sm.wait
 		stepResult = sm.stepResult
 		go prov.executeStep(login, login.Ctx, "cancel_step", nil, nil, nil, stepResult)
@@ -536,10 +553,7 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 	}
 	select {
 	case <-stepWaitChan:
-		if stepResult.err != nil {
-			return nil, stepResult.err
-		}
-		return login.step.GetNext()
+		return login.step.getStepResult(stepResult)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -575,6 +589,29 @@ func (prov *ProvisioningAPI) doLoginStep(
 			return sm.err
 		}
 		currentStep = sm.next
+		if currentStep.Type == bridgev2.LoginStepTypeClientHTTP {
+			if sm.started && sm.stepResult != nil && sm.stepResult.step != nil &&
+				sm.stepResult.step.StepID == expectedID &&
+				sm.stepResult.step.Type == expectedType &&
+				(expectedTxnID == "" || sm.stepResult.step.TxnID == expectedTxnID) {
+				if sm.pendingHTTP != nil {
+					log.Debug().
+						Str("step_id", expectedID).
+						Object("next_step", currentStep).
+						Msg("Login step re-requested while awaiting client HTTP response, returning pending request")
+					return errReturnCurrentStep
+				}
+				if sm.wait != nil {
+					log.Debug().
+						Str("step_id", expectedID).
+						Msg("Login step re-requested while client HTTP step is running, waiting for next step")
+					stepWaitChan = sm.wait
+					stepResult = sm.stepResult
+					return nil
+				}
+			}
+			return mautrix.MBadState.WithMessage("Step ID does not match")
+		}
 		if sm.prev != nil && ((sm.started && sm.prev.StepID == expectedID && (expectedTxnID == "" || currentStep.TxnID != expectedTxnID)) ||
 			(expectedTxnID != "" && sm.prev.TxnID == expectedTxnID)) {
 			log.Debug().
@@ -636,10 +673,7 @@ func (prov *ProvisioningAPI) doLoginStep(
 	}
 	select {
 	case <-stepWaitChan:
-		if stepResult != nil && stepResult.err != nil {
-			return nil, stepResult.err
-		}
-		nextStep, err := login.step.GetNext()
+		nextStep, err := login.step.getStepResult(stepResult)
 		log.Debug().
 			Object("next_step", nextStep).
 			AnErr("step_error", err).
