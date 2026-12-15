@@ -32,13 +32,12 @@ import (
 )
 
 type stepManager struct {
-	next     *bridgev2.LoginStep
-	prev     *bridgev2.LoginStep
-	prevStep *bridgev2.LoginStep
-	started  bool
-	wait     chan struct{}
-	lock     sync.Mutex
-	err      error
+	next    *bridgev2.LoginStep
+	prev    *bridgev2.LoginStep
+	started bool
+	wait    chan struct{}
+	lock    sync.Mutex
+	err     error
 
 	reqCounter int
 
@@ -500,7 +499,6 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 				sm.cancelledHTTP = sm.next.StepID
 				sm.pendingHTTP = nil
 				sm.prev = nil
-				sm.prevStep = nil
 				sm.next = currentStep
 				if sm.wait == nil {
 					sm.wait = make(chan struct{})
@@ -621,16 +619,6 @@ func (prov *ProvisioningAPI) doLoginStep(
 				Str("prev_step_txn_id", sm.prev.TxnID).
 				Object("next_step", currentStep).
 				Msg("Login step requested previous ID, returning last response")
-			return errReturnCurrentStep
-		}
-		if sm.prevStep != nil && currentStep.StepID != expectedID &&
-			sm.prevStep.StepID == expectedID && sm.prevStep.Type == expectedType &&
-			(expectedTxnID == "" || sm.prevStep.TxnID == expectedTxnID) {
-			log.Debug().
-				Str("prev_step_id", sm.prevStep.StepID).
-				Str("prev_step_txn_id", sm.prevStep.TxnID).
-				Object("next_step", currentStep).
-				Msg("Login step requested previous step ID, returning current step")
 			return errReturnCurrentStep
 		}
 		if currentStep.StepID != expectedID {
@@ -786,11 +774,6 @@ func (prov *ProvisioningAPI) executeStep(
 
 func finishStep(sm *stepManager, nextStep *bridgev2.LoginStep, login *ProvLogin) {
 	sm.prev = sm.next
-	if sm.stepResult != nil && sm.stepResult.step != nil {
-		sm.prevStep = sm.stepResult.step
-	} else {
-		sm.prevStep = sm.next
-	}
 	sm.next = nextStep
 	sm.started = false
 	sm.stepCancel = nil
