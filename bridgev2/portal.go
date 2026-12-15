@@ -5281,13 +5281,13 @@ func (portal *Portal) syncParticipants(
 		if member.PowerLevel != nil {
 			powerChanged = currentPower.EnsureUserLevelAs(portal.Bridge.Bot.GetMXID(), extraUserID, *member.PowerLevel) || powerChanged
 		}
-		currentMember, ok := currentMembers[extraUserID]
+		currentMember := currentMembers[extraUserID]
 		delete(currentMembers, extraUserID)
-		if ok && currentMember.Membership == member.Membership {
-			return false
-		}
 		if currentMember == nil {
 			currentMember = &event.MemberEventContent{Membership: event.MembershipLeave}
+		}
+		if currentMember.Membership == member.Membership {
+			return false
 		}
 		if member.PrevMembership != "" && member.PrevMembership != currentMember.Membership {
 			log.Trace().
