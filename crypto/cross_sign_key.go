@@ -35,11 +35,17 @@ func (cskc *CrossSigningKeysCache) Seeds() CrossSigningSeeds {
 }
 
 func (cskc *CrossSigningKeysCache) PublicKeys() *CrossSigningPublicKeysCache {
-	return &CrossSigningPublicKeysCache{
-		MasterKey:      cskc.MasterKey.PublicKey(),
-		SelfSigningKey: cskc.SelfSigningKey.PublicKey(),
-		UserSigningKey: cskc.UserSigningKey.PublicKey(),
+	var pub CrossSigningPublicKeysCache
+	if cskc.MasterKey != nil {
+		pub.MasterKey = cskc.MasterKey.PublicKey()
 	}
+	if cskc.SelfSigningKey != nil {
+		pub.SelfSigningKey = cskc.SelfSigningKey.PublicKey()
+	}
+	if cskc.UserSigningKey != nil {
+		pub.UserSigningKey = cskc.UserSigningKey.PublicKey()
+	}
+	return &pub
 }
 
 type CrossSigningSeeds struct {
@@ -61,8 +67,18 @@ func (css *CrossSigningSeeds) Decode() (keysCache CrossSigningKeysCache, err err
 	return
 }
 
+func (mach *OlmMachine) GetCrossSigningKeys() *CrossSigningKeysCache {
+	mach.crossSigningLock.Lock()
+	defer mach.crossSigningLock.Unlock()
+	return mach.CrossSigningKeys
+}
+
 func (mach *OlmMachine) ExportCrossSigningKeys() CrossSigningSeeds {
-	return mach.CrossSigningKeys.Seeds()
+	csKeys := mach.GetCrossSigningKeys()
+	if csKeys == nil {
+		return CrossSigningSeeds{}
+	}
+	return csKeys.Seeds()
 }
 
 func (mach *OlmMachine) ImportCrossSigningKeys(keys CrossSigningSeeds) (err error) {
@@ -77,9 +93,47 @@ func (mach *OlmMachine) ImportCrossSigningKeys(keys CrossSigningSeeds) (err erro
 		Str("user_signing", keysCache.UserSigningKey.PublicKey().String()).
 		Msg("Imported own cross-signing keys")
 
+	mach.crossSigningLock.Lock()
 	mach.CrossSigningKeys = &keysCache
 	mach.crossSigningPubkeys = keysCache.PublicKeys()
+	mach.crossSigningPubkeysFetched = true
+	delete(mach.supersededOwnCrossSigning, keysCache.MasterKey.PublicKey())
+	delete(mach.supersededOwnCrossSigning, keysCache.SelfSigningKey.PublicKey())
+	delete(mach.supersededOwnCrossSigning, keysCache.UserSigningKey.PublicKey())
+	mach.ownCrossSigningPublishGen++
+	mach.ownCrossSigningCacheGen++
+	mach.crossSigningLock.Unlock()
 	return
+}
+
+func (mach *OlmMachine) isSupersededOwnKeyLocked(key id.Ed25519) bool {
+	if key == "" {
+		return false
+	}
+	_, superseded := mach.supersededOwnCrossSigning[key]
+	return superseded
+}
+
+func (mach *OlmMachine) isSupersededOwnKey(key id.Ed25519) bool {
+	if key == "" {
+		return false
+	}
+	mach.crossSigningLock.Lock()
+	_, superseded := mach.supersededOwnCrossSigning[key]
+	mach.crossSigningLock.Unlock()
+	return superseded
+}
+
+func (mach *OlmMachine) hasSupersededOwnPubkeys(pubkeys *CrossSigningPublicKeysCache) bool {
+	if pubkeys == nil {
+		return false
+	}
+	mach.crossSigningLock.Lock()
+	superseded := mach.isSupersededOwnKeyLocked(pubkeys.MasterKey) ||
+		mach.isSupersededOwnKeyLocked(pubkeys.SelfSigningKey) ||
+		mach.isSupersededOwnKeyLocked(pubkeys.UserSigningKey)
+	mach.crossSigningLock.Unlock()
+	return superseded
 }
 
 // GenerateCrossSigningKeys generates new cross-signing keys.
@@ -146,6 +200,36 @@ func (mach *OlmMachine) PublishCrossSigningKeys(ctx context.Context, keys *Cross
 	}
 	userKey.Signatures = signatures.NewSingleSignature(userID, id.KeyAlgorithmEd25519, keys.MasterKey.PublicKey().String(), userSig)
 
+	prePublishKeys := make(map[id.Ed25519]struct{})
+	if preDBKeys, preDBErr := mach.CryptoStore.GetCrossSigningKeys(ctx, userID); preDBErr != nil {
+		mach.machOrContextLog(ctx).Error().Err(preDBErr).
+			Stringer("user_id", userID).
+			Msg("Error fetching current cross-signing keys before publishing new keys")
+	} else {
+		for _, curKey := range preDBKeys {
+			if curKey.Key != "" {
+				prePublishKeys[curKey.Key] = struct{}{}
+			}
+		}
+	}
+	mach.crossSigningLock.Lock()
+	if mach.CrossSigningKeys != nil {
+		prev := mach.CrossSigningKeys.PublicKeys()
+		for _, prevKey := range []id.Ed25519{prev.MasterKey, prev.SelfSigningKey, prev.UserSigningKey} {
+			if prevKey != "" {
+				prePublishKeys[prevKey] = struct{}{}
+			}
+		}
+	}
+	if mach.crossSigningPubkeys != nil {
+		for _, prevKey := range []id.Ed25519{mach.crossSigningPubkeys.MasterKey, mach.crossSigningPubkeys.SelfSigningKey, mach.crossSigningPubkeys.UserSigningKey} {
+			if prevKey != "" {
+				prePublishKeys[prevKey] = struct{}{}
+			}
+		}
+	}
+	mach.crossSigningLock.Unlock()
+
 	err = mach.Client.UploadCrossSigningKeys(ctx, &mautrix.UploadCrossSigningKeysReq[any]{
 		Master:      masterKey,
 		SelfSigning: selfKey,
@@ -155,6 +239,53 @@ func (mach *OlmMachine) PublishCrossSigningKeys(ctx context.Context, keys *Cross
 		return err
 	}
 
+	newKeySet := map[id.Ed25519]struct{}{
+		keys.MasterKey.PublicKey():      {},
+		keys.SelfSigningKey.PublicKey(): {},
+		keys.UserSigningKey.PublicKey(): {},
+	}
+	superseded := make(map[id.Ed25519]struct{}, len(prePublishKeys))
+	for oldKey := range prePublishKeys {
+		if _, isNew := newKeySet[oldKey]; !isNew {
+			superseded[oldKey] = struct{}{}
+		}
+	}
+
+	newPubkeys := keys.PublicKeys()
+	mach.crossSigningLock.Lock()
+	if len(superseded) > 0 {
+		mach.supersededOwnCrossSigning = superseded
+	} else {
+		mach.supersededOwnCrossSigning = nil
+	}
+	if mach.CrossSigningKeys != nil && *mach.CrossSigningKeys.PublicKeys() != *newPubkeys {
+		mach.CrossSigningKeys = nil
+	}
+	mach.crossSigningPubkeys = nil
+	mach.crossSigningPubkeysFetched = false
+	mach.ownCrossSigningPublishGen++
+	commitGen := mach.ownCrossSigningPublishGen
+	mach.ownCrossSigningCacheGen++
+	mach.crossSigningLock.Unlock()
+
+	for oldKey := range superseded {
+		if _, err := mach.CryptoStore.DropSignaturesByKey(ctx, userID, oldKey); err != nil {
+			mach.machOrContextLog(ctx).Error().Err(err).
+				Stringer("user_id", userID).
+				Stringer("old_key", oldKey).
+				Msg("Error deleting old signatures made by replaced cross-signing key")
+		}
+	}
+
+	if err := mach.CryptoStore.PutCrossSigningKey(ctx, userID, id.XSUsageMaster, keys.MasterKey.PublicKey()); err != nil {
+		return fmt.Errorf("error storing master key in crypto store: %w", err)
+	}
+	if err := mach.CryptoStore.PutCrossSigningKey(ctx, userID, id.XSUsageSelfSigning, keys.SelfSigningKey.PublicKey()); err != nil {
+		return fmt.Errorf("error storing self-signing key in crypto store: %w", err)
+	}
+	if err := mach.CryptoStore.PutCrossSigningKey(ctx, userID, id.XSUsageUserSigning, keys.UserSigningKey.PublicKey()); err != nil {
+		return fmt.Errorf("error storing user-signing key in crypto store: %w", err)
+	}
 	if err := mach.CryptoStore.PutSignature(ctx, userID, keys.MasterKey.PublicKey(), userID, mach.account.SigningKey(), masterSig); err != nil {
 		return fmt.Errorf("error storing signature of master key by device signing key in crypto store: %w", err)
 	}
@@ -165,8 +296,14 @@ func (mach *OlmMachine) PublishCrossSigningKeys(ctx context.Context, keys *Cross
 		return fmt.Errorf("error storing signature of user-signing key by master key in crypto store: %w", err)
 	}
 
-	mach.CrossSigningKeys = keys
-	mach.crossSigningPubkeys = keys.PublicKeys()
+	mach.crossSigningLock.Lock()
+	if mach.ownCrossSigningPublishGen == commitGen {
+		mach.CrossSigningKeys = keys
+		mach.crossSigningPubkeys = keys.PublicKeys()
+		mach.crossSigningPubkeysFetched = true
+		mach.ownCrossSigningCacheGen++
+	}
+	mach.crossSigningLock.Unlock()
 
 	return nil
 }

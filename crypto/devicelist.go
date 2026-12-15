@@ -152,6 +152,9 @@ func (mach *OlmMachine) storeDeviceSelfSignatures(ctx context.Context, userID id
 			// verify and save self-signing key signature for each device
 			if selfSignKeys, ok := resp.SelfSigningKeys[signerUserID]; ok {
 				for _, pubKey := range selfSignKeys.Keys {
+					if signerUserID == mach.Client.UserID && mach.isSupersededOwnKey(pubKey) {
+						continue
+					}
 					if selfSigs, ok := deviceKeys.Signatures[signerUserID]; !ok {
 						continue
 					} else if _, ok := selfSigs[id.NewKeyID(id.KeyAlgorithmEd25519, pubKey.String())]; !ok {
@@ -220,6 +223,10 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 	for _, userID := range users {
 		req.DeviceKeys[userID] = mautrix.DeviceIDList{}
 	}
+	mach.crossSigningLock.Lock()
+	publishGen := mach.ownCrossSigningPublishGen
+	mach.crossSigningLock.Unlock()
+
 	log.Debug().Array("users", exzerolog.ArrayOfStrs(users)).Msg("Querying keys for users")
 	resp, err := mach.Client.QueryKeys(ctx, req)
 	if err != nil {
@@ -230,6 +237,7 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 	}
 	log.Trace().Int("user_count", len(resp.DeviceKeys)).Msg("Query key result received")
 	data = make(map[id.UserID]map[id.DeviceID]*id.Device)
+	var ownDeviceIDs []id.DeviceID
 	for userID, devices := range resp.DeviceKeys {
 		log := log.With().Stringer("user_id", userID).Logger()
 		delete(req.DeviceKeys, userID)
@@ -256,7 +264,11 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 			}
 			if newDevice != nil {
 				newDevices[deviceID] = newDevice
-				mach.storeDeviceSelfSignatures(ctx, userID, deviceID, resp)
+				if userID == mach.Client.UserID {
+					ownDeviceIDs = append(ownDeviceIDs, deviceID)
+				} else {
+					mach.storeDeviceSelfSignatures(ctx, userID, deviceID, resp)
+				}
 				if !existed {
 					// New device, always mark as changed so megolm keys are reset even if
 					// the total count stays the same (e.g. one device added and one removed).
@@ -305,9 +317,7 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 			Msg("Didn't get any keys for user")
 	}
 
-	mach.storeCrossSigningKeys(ctx, resp.MasterKeys, resp.DeviceKeys)
-	mach.storeCrossSigningKeys(ctx, resp.SelfSigningKeys, resp.DeviceKeys)
-	mach.storeCrossSigningKeys(ctx, resp.UserSigningKeys, resp.DeviceKeys)
+	mach.storeCrossSigningKeysResponse(ctx, resp, ownDeviceIDs, publishGen)
 
 	return data, nil
 }

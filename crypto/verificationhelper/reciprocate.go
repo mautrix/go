@@ -233,7 +233,7 @@ func (vh *VerificationHelper) ConfirmQRCodeScanned(ctx context.Context, txnID id
 		// If we have the cross-signing keys, then we need to sign their device
 		// using the self-signing key. Otherwise, they have the master private
 		// key, so we need to trust the master public key.
-		if vh.mach.CrossSigningKeys != nil {
+		if vh.mach.GetCrossSigningKeys() != nil {
 			err = vh.mach.SignOwnDevice(ctx, theirDevice)
 			if err != nil {
 				return fmt.Errorf("failed to sign our own new device: %w", err)

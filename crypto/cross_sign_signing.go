@@ -36,9 +36,10 @@ var (
 
 // SignUser creates a cross-signing signature for a user, stores it and uploads it to the server.
 func (mach *OlmMachine) SignUser(ctx context.Context, userID id.UserID, masterKey id.Ed25519) error {
+	csKeys := mach.GetCrossSigningKeys()
 	if userID == mach.Client.UserID {
 		return ErrCantSignOwnMasterKey
-	} else if mach.CrossSigningKeys == nil || mach.CrossSigningKeys.UserSigningKey == nil {
+	} else if csKeys == nil || csKeys.UserSigningKey == nil {
 		return ErrUserSigningKeyNotCached
 	}
 
@@ -50,7 +51,7 @@ func (mach *OlmMachine) SignUser(ctx context.Context, userID id.UserID, masterKe
 		},
 	}
 
-	signature, err := mach.signAndUpload(ctx, masterKeyObj, userID, masterKey.String(), mach.CrossSigningKeys.UserSigningKey)
+	signature, err := mach.signAndUpload(ctx, masterKeyObj, userID, masterKey.String(), csKeys.UserSigningKey)
 	if err != nil {
 		return err
 	}
@@ -60,7 +61,16 @@ func (mach *OlmMachine) SignUser(ctx context.Context, userID id.UserID, masterKe
 		Str("signature", signature).
 		Msg("Signed master key of user with our user-signing key")
 
-	if err := mach.CryptoStore.PutSignature(ctx, userID, masterKey, mach.Client.UserID, mach.CrossSigningKeys.UserSigningKey.PublicKey(), signature); err != nil {
+	signingKey := csKeys.UserSigningKey.PublicKey()
+	mach.crossSigningLock.Lock()
+	stillCurrent := mach.CrossSigningKeys != nil &&
+		mach.CrossSigningKeys.UserSigningKey != nil &&
+		mach.CrossSigningKeys.UserSigningKey.PublicKey() == signingKey
+	mach.crossSigningLock.Unlock()
+	if !stillCurrent {
+		return nil
+	}
+	if err := mach.CryptoStore.PutSignature(ctx, userID, masterKey, mach.Client.UserID, signingKey, signature); err != nil {
 		return fmt.Errorf("error storing signature in crypto store: %w", err)
 	}
 
@@ -120,9 +130,10 @@ func (mach *OlmMachine) SignOwnMasterKey(ctx context.Context) error {
 
 // SignOwnDevice creates a cross-signing signature for a device belonging to the current user and uploads it to the server.
 func (mach *OlmMachine) SignOwnDevice(ctx context.Context, device *id.Device) error {
+	csKeys := mach.GetCrossSigningKeys()
 	if device.UserID != mach.Client.UserID {
 		return ErrCantSignOtherDevice
-	} else if mach.CrossSigningKeys == nil || mach.CrossSigningKeys.SelfSigningKey == nil {
+	} else if csKeys == nil || csKeys.SelfSigningKey == nil {
 		return ErrSelfSigningKeyNotCached
 	}
 
@@ -141,7 +152,7 @@ func (mach *OlmMachine) SignOwnDevice(ctx context.Context, device *id.Device) er
 		deviceKeyObj.Keys[id.KeyID(keyID)] = key
 	}
 
-	signature, err := mach.signAndUpload(ctx, deviceKeyObj, device.UserID, device.DeviceID.String(), mach.CrossSigningKeys.SelfSigningKey)
+	signature, err := mach.signAndUpload(ctx, deviceKeyObj, device.UserID, device.DeviceID.String(), csKeys.SelfSigningKey)
 	if err != nil {
 		return err
 	}
@@ -152,7 +163,16 @@ func (mach *OlmMachine) SignOwnDevice(ctx context.Context, device *id.Device) er
 		Str("signature", signature).
 		Msg("Signed own device key with self-signing key")
 
-	if err := mach.CryptoStore.PutSignature(ctx, device.UserID, device.SigningKey, mach.Client.UserID, mach.CrossSigningKeys.SelfSigningKey.PublicKey(), signature); err != nil {
+	signingKey := csKeys.SelfSigningKey.PublicKey()
+	mach.crossSigningLock.Lock()
+	stillCurrent := mach.CrossSigningKeys != nil &&
+		mach.CrossSigningKeys.SelfSigningKey != nil &&
+		mach.CrossSigningKeys.SelfSigningKey.PublicKey() == signingKey
+	mach.crossSigningLock.Unlock()
+	if !stillCurrent {
+		return nil
+	}
+	if err := mach.CryptoStore.PutSignature(ctx, device.UserID, device.SigningKey, mach.Client.UserID, signingKey, signature); err != nil {
 		return fmt.Errorf("error storing signature in crypto store: %w", err)
 	}
 

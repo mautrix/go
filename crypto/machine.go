@@ -91,10 +91,13 @@ type OlmMachine struct {
 	repairingOTKs       atomic.Bool
 	otkRepairStarted    atomic.Bool
 
-	CrossSigningKeys    *CrossSigningKeysCache
-	crossSigningPubkeys *CrossSigningPublicKeysCache
-
+	crossSigningLock           sync.Mutex
+	CrossSigningKeys           *CrossSigningKeysCache
+	crossSigningPubkeys        *CrossSigningPublicKeysCache
 	crossSigningPubkeysFetched bool
+	ownCrossSigningPublishGen  uint64
+	ownCrossSigningCacheGen    uint64
+	supersededOwnCrossSigning  map[id.Ed25519]struct{}
 	ownDeviceKeysCache         atomic.Pointer[mautrix.DeviceKeys]
 
 	DeleteOutboundKeysOnAck      bool
@@ -309,11 +312,17 @@ func (mach *OlmMachine) HandleDeviceLists(ctx context.Context, dl *mautrix.Devic
 }
 
 func (mach *OlmMachine) otkCountIsForCrossSigningKey(otkCount *mautrix.OTKCount) bool {
-	if mach.crossSigningPubkeys == nil || otkCount.UserID != mach.Client.UserID {
+	if otkCount.UserID != mach.Client.UserID {
+		return false
+	}
+	mach.crossSigningLock.Lock()
+	pubkeys := mach.crossSigningPubkeys
+	mach.crossSigningLock.Unlock()
+	if pubkeys == nil {
 		return false
 	}
 	switch id.Ed25519(otkCount.DeviceID) {
-	case mach.crossSigningPubkeys.MasterKey, mach.crossSigningPubkeys.UserSigningKey, mach.crossSigningPubkeys.SelfSigningKey:
+	case pubkeys.MasterKey, pubkeys.UserSigningKey, pubkeys.SelfSigningKey:
 		return true
 	}
 	return false
