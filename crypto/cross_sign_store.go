@@ -10,6 +10,7 @@ package crypto
 import (
 	"context"
 	"slices"
+	"time"
 
 	"go.mau.fi/util/exzerolog"
 
@@ -45,6 +46,9 @@ func (mach *OlmMachine) storeCrossSigningKeysResponse(ctx context.Context, resp 
 func (mach *OlmMachine) storeOwnCrossSigningKeys(ctx context.Context, ownEntries []mautrix.CrossSigningKeys, ownDeviceIDs []id.DeviceID, resp *mautrix.RespQueryKeys, publishGen uint64) {
 	ownUserID := mach.Client.UserID
 	log := mach.machOrContextLog(ctx).With().Stringer("user_id", ownUserID).Logger()
+
+	mach.ownCrossSigningDBLock.Lock()
+	defer mach.ownCrossSigningDBLock.Unlock()
 
 	mach.crossSigningLock.Lock()
 	if publishGen != mach.ownCrossSigningPublishGen {
@@ -95,6 +99,7 @@ func (mach *OlmMachine) storeOwnCrossSigningKeys(ctx context.Context, ownEntries
 	}
 	if hasOwnMaster && allStored {
 		mach.supersededOwnCrossSigning = nil
+		mach.supersededOwnCrossSigningUntil = time.Time{}
 	}
 	if mach.CrossSigningKeys != nil {
 		ownKeys := mach.CrossSigningKeys.PublicKeys()

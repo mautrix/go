@@ -10,6 +10,7 @@ package crypto
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"go.mau.fi/util/jsonbytes"
 
@@ -81,6 +82,8 @@ func (mach *OlmMachine) ExportCrossSigningKeys() CrossSigningSeeds {
 	return csKeys.Seeds()
 }
 
+const supersededOwnCrossSigningTTL = 2 * time.Minute
+
 func (mach *OlmMachine) ImportCrossSigningKeys(keys CrossSigningSeeds) (err error) {
 	keysCache, err := keys.Decode()
 	if err != nil {
@@ -100,14 +103,18 @@ func (mach *OlmMachine) ImportCrossSigningKeys(keys CrossSigningSeeds) (err erro
 	delete(mach.supersededOwnCrossSigning, keysCache.MasterKey.PublicKey())
 	delete(mach.supersededOwnCrossSigning, keysCache.SelfSigningKey.PublicKey())
 	delete(mach.supersededOwnCrossSigning, keysCache.UserSigningKey.PublicKey())
-	mach.ownCrossSigningPublishGen++
 	mach.ownCrossSigningCacheGen++
 	mach.crossSigningLock.Unlock()
 	return
 }
 
 func (mach *OlmMachine) isSupersededOwnKeyLocked(key id.Ed25519) bool {
-	if key == "" {
+	if key == "" || len(mach.supersededOwnCrossSigning) == 0 {
+		return false
+	}
+	if !mach.supersededOwnCrossSigningUntil.IsZero() && time.Now().After(mach.supersededOwnCrossSigningUntil) {
+		mach.supersededOwnCrossSigning = nil
+		mach.supersededOwnCrossSigningUntil = time.Time{}
 		return false
 	}
 	_, superseded := mach.supersededOwnCrossSigning[key]
@@ -239,6 +246,9 @@ func (mach *OlmMachine) PublishCrossSigningKeys(ctx context.Context, keys *Cross
 		return err
 	}
 
+	mach.ownCrossSigningDBLock.Lock()
+	defer mach.ownCrossSigningDBLock.Unlock()
+
 	newKeySet := map[id.Ed25519]struct{}{
 		keys.MasterKey.PublicKey():      {},
 		keys.SelfSigningKey.PublicKey(): {},
@@ -255,8 +265,10 @@ func (mach *OlmMachine) PublishCrossSigningKeys(ctx context.Context, keys *Cross
 	mach.crossSigningLock.Lock()
 	if len(superseded) > 0 {
 		mach.supersededOwnCrossSigning = superseded
+		mach.supersededOwnCrossSigningUntil = time.Now().Add(supersededOwnCrossSigningTTL)
 	} else {
 		mach.supersededOwnCrossSigning = nil
+		mach.supersededOwnCrossSigningUntil = time.Time{}
 	}
 	if mach.CrossSigningKeys != nil && *mach.CrossSigningKeys.PublicKeys() != *newPubkeys {
 		mach.CrossSigningKeys = nil

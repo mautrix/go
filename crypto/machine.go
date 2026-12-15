@@ -91,14 +91,16 @@ type OlmMachine struct {
 	repairingOTKs       atomic.Bool
 	otkRepairStarted    atomic.Bool
 
-	crossSigningLock           sync.Mutex
-	CrossSigningKeys           *CrossSigningKeysCache
-	crossSigningPubkeys        *CrossSigningPublicKeysCache
-	crossSigningPubkeysFetched bool
-	ownCrossSigningPublishGen  uint64
-	ownCrossSigningCacheGen    uint64
-	supersededOwnCrossSigning  map[id.Ed25519]struct{}
-	ownDeviceKeysCache         atomic.Pointer[mautrix.DeviceKeys]
+	ownCrossSigningDBLock          sync.Mutex
+	crossSigningLock               sync.Mutex
+	CrossSigningKeys               *CrossSigningKeysCache
+	crossSigningPubkeys            *CrossSigningPublicKeysCache
+	crossSigningPubkeysFetched     bool
+	ownCrossSigningPublishGen      uint64
+	ownCrossSigningCacheGen        uint64
+	supersededOwnCrossSigning      map[id.Ed25519]struct{}
+	supersededOwnCrossSigningUntil time.Time
+	ownDeviceKeysCache             atomic.Pointer[mautrix.DeviceKeys]
 
 	DeleteOutboundKeysOnAck      bool
 	DontStoreOutboundKeys        bool
