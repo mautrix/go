@@ -126,7 +126,7 @@ func (mach *OlmMachine) isSupersededOwnKey(key id.Ed25519) bool {
 		return false
 	}
 	mach.crossSigningLock.Lock()
-	_, superseded := mach.supersededOwnCrossSigning[key]
+	superseded := mach.isSupersededOwnKeyLocked(key)
 	mach.crossSigningLock.Unlock()
 	return superseded
 }
