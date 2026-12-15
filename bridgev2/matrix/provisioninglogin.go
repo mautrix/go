@@ -59,6 +59,15 @@ func (sm *stepManager) GetNext() (*bridgev2.LoginStep, error) {
 	return sm.next, sm.err
 }
 
+func (sm *stepManager) getStepResult(stepResult *stepExecutionResult) (*bridgev2.LoginStep, error) {
+	sm.lock.Lock()
+	defer sm.lock.Unlock()
+	if stepResult != nil && stepResult.err != nil {
+		return nil, stepResult.err
+	}
+	return sm.next, sm.err
+}
+
 func (sm *stepManager) WithLock(fn func(*stepManager) error) error {
 	sm.lock.Lock()
 	defer sm.lock.Unlock()
@@ -502,8 +511,8 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 	if stepWaitChan != nil {
 		select {
 		case <-stepWaitChan:
-			if stepResult != nil && stepResult.err != nil && !errors.Is(stepResult.err, bridgev2.ErrLoginStepCancelled) {
-				return nil, stepResult.err
+			if _, stepErr := login.step.getStepResult(stepResult); stepErr != nil && !errors.Is(stepErr, bridgev2.ErrLoginStepCancelled) {
+				return nil, stepErr
 			}
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -536,10 +545,7 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 	}
 	select {
 	case <-stepWaitChan:
-		if stepResult.err != nil {
-			return nil, stepResult.err
-		}
-		return login.step.GetNext()
+		return login.step.getStepResult(stepResult)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -620,15 +626,14 @@ func (prov *ProvisioningAPI) doLoginStep(
 	}
 	select {
 	case <-stepWaitChan:
-		if stepResult != nil && stepResult.err != nil {
-			return nil, stepResult.err
+		nextStep, err := login.step.getStepResult(stepResult)
+		if err != nil {
+			return nil, err
 		}
-		nextStep, err := login.step.GetNext()
 		log.Debug().
 			Object("next_step", nextStep).
-			AnErr("step_error", err).
 			Msg("Returning next login step")
-		return nextStep, err
+		return nextStep, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
