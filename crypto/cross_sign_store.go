@@ -10,7 +10,6 @@ package crypto
 import (
 	"context"
 	"slices"
-	"time"
 
 	"go.mau.fi/util/exzerolog"
 
@@ -74,15 +73,8 @@ func (mach *OlmMachine) storeOwnCrossSigningKeys(ctx context.Context, ownEntries
 	}
 	mach.crossSigningLock.Unlock()
 
-	hasOwnMaster := false
-	allStored := true
 	for _, userKeys := range ownEntries {
-		if slices.Contains(userKeys.Usage, id.XSUsageMaster) {
-			hasOwnMaster = true
-		}
-		if !mach.storeUserCrossSigningKeys(ctx, ownUserID, userKeys, resp.DeviceKeys) {
-			allStored = false
-		}
+		mach.storeUserCrossSigningKeys(ctx, ownUserID, userKeys, resp.DeviceKeys)
 	}
 	for _, deviceID := range ownDeviceIDs {
 		mach.storeDeviceSelfSignatures(ctx, ownUserID, deviceID, resp)
@@ -96,10 +88,6 @@ func (mach *OlmMachine) storeOwnCrossSigningKeys(ctx context.Context, ownEntries
 	if publishGen != mach.ownCrossSigningPublishGen {
 		mach.crossSigningLock.Unlock()
 		return
-	}
-	if hasOwnMaster && allStored {
-		mach.supersededOwnCrossSigning = nil
-		mach.supersededOwnCrossSigningUntil = time.Time{}
 	}
 	if mach.CrossSigningKeys != nil {
 		ownKeys := mach.CrossSigningKeys.PublicKeys()
@@ -151,11 +139,10 @@ func (mach *OlmMachine) storeOwnCrossSigningKeys(ctx context.Context, ownEntries
 	}
 }
 
-func (mach *OlmMachine) storeUserCrossSigningKeys(ctx context.Context, userID id.UserID, userKeys mautrix.CrossSigningKeys, deviceKeys map[id.UserID]map[id.DeviceID]mautrix.DeviceKeys) bool {
+func (mach *OlmMachine) storeUserCrossSigningKeys(ctx context.Context, userID id.UserID, userKeys mautrix.CrossSigningKeys, deviceKeys map[id.UserID]map[id.DeviceID]mautrix.DeviceKeys) {
 	if len(userKeys.Keys) == 0 {
-		return true
+		return
 	}
-	allStored := true
 	log := mach.machOrContextLog(ctx).With().Stringer("user_id", userID).Logger()
 	currentKeys, err := mach.CryptoStore.GetCrossSigningKeys(ctx, userID)
 	if err != nil {
@@ -187,7 +174,6 @@ func (mach *OlmMachine) storeUserCrossSigningKeys(ctx context.Context, userID id
 			// Also, PutCrossSigningKey will not overwrite the first seen key.
 			log.Trace().Str("usage", string(usage)).Msg("Storing cross-signing key")
 			if err = mach.CryptoStore.PutCrossSigningKey(ctx, userID, usage, key); err != nil {
-				allStored = false
 				log.Error().Err(err).Msg("Error storing cross-signing key")
 			}
 		}
@@ -237,5 +223,4 @@ func (mach *OlmMachine) storeUserCrossSigningKeys(ctx context.Context, userID id
 			}
 		}
 	}
-	return allStored
 }
