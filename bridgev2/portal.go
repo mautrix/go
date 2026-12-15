@@ -871,6 +871,8 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	if login == nil {
 		if isStateRequest {
 			return EventHandlingResultFailed.WithMSSError(ErrCantRelayStateRequest)
+		} else if evt.Type.IsAccountData() {
+			return EventHandlingResultFailed.WithMSSError(ErrCantRelayAccountData)
 		}
 		login = portal.Relay
 		origSender = &OrigSender{

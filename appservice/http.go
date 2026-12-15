@@ -147,6 +147,7 @@ func (as *AppService) handleTransaction(ctx context.Context, id string, txn *Tra
 		}
 	}
 	as.handleEvents(ctx, txn.Events, event.UnknownEventType)
+	as.handleEvents(ctx, txn.BeeperRoomAccountData, event.AccountDataEventType)
 	if txn.DeviceLists != nil {
 		as.handleDeviceLists(ctx, txn.DeviceLists)
 	} else if txn.MSC3202DeviceLists != nil {
@@ -194,6 +195,8 @@ func (as *AppService) handleEvents(ctx context.Context, evts []*event.Event, def
 				evt.Mautrix.EventSource = event.SourceEphemeral
 			} else if defaultTypeClass == event.ToDeviceEventType {
 				evt.Mautrix.EventSource = event.SourceToDevice
+			} else if defaultTypeClass == event.AccountDataEventType {
+				evt.Mautrix.EventSource = event.SourceAccountData
 			}
 			evt.Type.Class = defaultTypeClass
 		} else if evt.StateKey != nil {

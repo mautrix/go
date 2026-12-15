@@ -192,9 +192,9 @@ func (as *ASIntent) MarkThreadRead(ctx context.Context, roomID id.RoomID, eventI
 	} else {
 		err = as.Matrix().SetReadMarkers(ctx, roomID, &req)
 		if err == nil && as.Matrix().IsCustomPuppet && as.Connector.Config.Homeserver.Software != bridgeconfig.SoftwareHungry {
-			err = as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, &event.MarkedUnreadEventContent{
+			err = as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, as.Matrix().AddDoublePuppetValue(&event.MarkedUnreadEventContent{
 				Unread: false,
-			})
+			}))
 		}
 	}
 	return
@@ -209,9 +209,9 @@ func (as *ASIntent) MarkUnread(ctx context.Context, roomID id.RoomID, unread boo
 			MarkedUnread: new(unread),
 		})
 	} else {
-		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, &event.MarkedUnreadEventContent{
+		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, as.Matrix().AddDoublePuppetValue(&event.MarkedUnreadEventContent{
 			Unread: unread,
-		})
+		}))
 	}
 }
 
@@ -817,9 +817,9 @@ func (as *ASIntent) MuteRoom(ctx context.Context, roomID id.RoomID, until time.T
 		mutedUntil = until.UnixMilli()
 	}
 	if as.Connector.SpecVersions.Supports(mautrix.BeeperFeatureAccountDataMute) {
-		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataBeeperMute.Type, &event.BeeperMuteEventContent{
+		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataBeeperMute.Type, as.Matrix().AddDoublePuppetValue(&event.BeeperMuteEventContent{
 			MutedUntil: mutedUntil,
-		})
+		}))
 	}
 	if mutedUntil == 0 {
 		err := as.Matrix().DeletePushRule(ctx, "global", pushrules.RoomRule, string(roomID))

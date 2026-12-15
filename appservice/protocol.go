@@ -26,6 +26,8 @@ type Transaction struct {
 	EphemeralEvents []*event.Event `json:"ephemeral,omitempty"`
 	ToDeviceEvents  []*event.Event `json:"to_device,omitempty"`
 
+	BeeperRoomAccountData []*event.Event `json:"com.beeper.room_account_data,omitempty"`
+
 	DeviceLists    *mautrix.DeviceLists `json:"device_lists,omitzero"`
 	DeviceOTKCount OTKCountMap          `json:"device_one_time_keys_count,omitempty"`
 	FallbackKeys   FallbackKeyMap       `json:"device_unused_fallback_key_types,omitempty"`
@@ -48,6 +50,9 @@ func (txn *Transaction) MarshalZerologObject(ctx *zerolog.Event) {
 		ctx.Int("to_device", len(txn.ToDeviceEvents))
 	} else if txn.MSC2409ToDeviceEvents != nil {
 		ctx.Int("unstable_to_device", len(txn.MSC2409ToDeviceEvents))
+	}
+	if len(txn.BeeperRoomAccountData) > 0 {
+		ctx.Int("room_account_data", len(txn.BeeperRoomAccountData))
 	}
 	if len(txn.DeviceOTKCount) > 0 {
 		ctx.Int("otk_count_users", len(txn.DeviceOTKCount))
@@ -80,6 +85,9 @@ func (txn *Transaction) ContentString() string {
 		parts = append(parts, fmt.Sprintf("%d to-device events", len(txn.ToDeviceEvents)))
 	} else if len(txn.MSC2409ToDeviceEvents) > 0 {
 		parts = append(parts, fmt.Sprintf("%d to-device events (unstable)", len(txn.MSC2409ToDeviceEvents)))
+	}
+	if len(txn.BeeperRoomAccountData) > 0 {
+		parts = append(parts, fmt.Sprintf("%d room account data events", len(txn.BeeperRoomAccountData)))
 	}
 	if len(txn.DeviceOTKCount) > 0 {
 		parts = append(parts, fmt.Sprintf("OTK counts for %d users", len(txn.DeviceOTKCount)))
