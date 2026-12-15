@@ -36,9 +36,9 @@ type stepManager struct {
 	prev     *bridgev2.LoginStep
 	prevStep *bridgev2.LoginStep
 	started  bool
-	wait    chan struct{}
-	lock    sync.Mutex
-	err     error
+	wait     chan struct{}
+	lock     sync.Mutex
+	err      error
 
 	reqCounter int
 
@@ -592,7 +592,7 @@ func (prov *ProvisioningAPI) doLoginStep(
 		}
 		currentStep = sm.next
 		if currentStep.Type == bridgev2.LoginStepTypeClientHTTP {
-			if sm.started && !sm.cancelling && sm.stepResult != nil && sm.stepResult.step != nil &&
+			if sm.started && sm.stepResult != nil && sm.stepResult.step != nil &&
 				sm.stepResult.step.StepID == expectedID &&
 				sm.stepResult.step.Type == expectedType &&
 				(expectedTxnID == "" || sm.stepResult.step.TxnID == expectedTxnID) {
