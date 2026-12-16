@@ -337,6 +337,9 @@ func normalizeUpdateContent(roomID id.RoomID, eventID id.EventID, content map[st
 		return nil, fmt.Errorf("missing beeper stream identifiers")
 	}
 	raw := maps.Clone(content)
+	if raw == nil {
+		raw = make(map[string]any)
+	}
 	if _, ok := raw["room_id"]; ok {
 		return nil, fmt.Errorf("beeper stream payload may not override room_id")
 	} else if _, ok := raw["event_id"]; ok {
