@@ -359,10 +359,14 @@ func (mach *OlmMachine) validateDevice(userID id.UserID, deviceID id.DeviceID, d
 	}
 
 	if existing != nil && existing.SigningKey != signingKey {
-		existing.Trust = id.TrustStateDeviceKeyMismatch
+		if existing.Trust != id.TrustStateBlacklisted {
+			existing.Trust = id.TrustStateDeviceKeyMismatch
+		}
 		return existing, fmt.Errorf("%w (expected %s, got %s)", ErrMismatchingSigningKey, existing.SigningKey, signingKey)
 	} else if existing != nil && existing.IdentityKey != identityKey {
-		existing.Trust = id.TrustStateDeviceKeyMismatch
+		if existing.Trust != id.TrustStateBlacklisted {
+			existing.Trust = id.TrustStateDeviceKeyMismatch
+		}
 		return existing, fmt.Errorf("%w (expected %s, got %s)", ErrMismatchingIdentityKey, existing.IdentityKey, identityKey)
 	}
 
