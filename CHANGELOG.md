@@ -1,4 +1,4 @@
-## unreleased
+## v0.34.0 (2026-12-16)
 
 * **Breaking change *(all)*** Switched to encoding/json/v2.
   * Compiling with Go 1.26 now requires `GOEXPERIMENT=jsonv2`. Go 1.27+ will
@@ -7,6 +7,109 @@
   localizable strings.
 * **Breaking change *(client)*** Changed `Capabilities()` return value to be
   wrapped like the actual JSON object is.
+* *(crypto)* Switched to goolm by default.
+  * This should not affect anything in practice, but switching back to libolm
+    is temporarily possible using the `libolm` build tag. The tag will likely
+    be removed within a few releases.
+* *(crypto)* Removed support for non-standard `bits` values on recovery
+  passphrases, as per [MSC4588].
+* *(crypto)* Removed lost indices from Megolm ratchet tracking, as it doesn't
+  have any value in practice.
+* *(client)* Added support for requesting persistent URL preview media as per
+  [MSC4586] (thanks to [@timedoutuk] in [#768]).
+* *(client)* Added option to use custom unmarshaling for `/sync` responses.
+* *(event)* Added support for [MSC4553] forwarded messages.
+* *(event)* Added support for stable `m.url_previews` from [MSC4095].
+* *(event)* Added support for custom fields in link preview objects.
+* *(format)* Added support for order attribute on list items when converting
+  HTML to markdown.
+* *(errors)* Added `LoginErrorKind` for classifying different kinds of bridgev2
+  login provisioning API errors at a higher level than individual error codes.
+* *(bridgev2)* Added automatic message cutting to avoid failing to bridge very
+  long messages.
+* *(bridgev2)* Added `PostHandlerWithResult` that allows event post-handlers to
+  see and modify the handling result.
+* *(bridgev2)* Added config option to disable mute bridging entirely.
+* *(bridgev2)* Added placeholder and autofill domain to user input fields.
+* *(bridgev2)* Added `redirect_url` cookie field type to capture redirects to
+  custom protocol URIs and other such things.
+* *(bridgev2)* Added `init_js` to cookie login steps as an alternative for
+  `extract_js` that's executed before the page loads.
+* *(bridgev2)* Added user agent hints to cookie login steps to suggest a type
+  of user agent without hardcoding a particular one.
+* *(bridgev2)* Added network connector capability to specify that all message
+  parts should be treated as removed if any one is removed on the Matrix side.
+* *(bridgev2)* Added validation of edit senders for relayed messages.
+* *(bridgev2)* Added support for including poll votes in backfill, similar to
+  the existing reactions list.
+* *(bridgev2)* Added shared proxy config that all bridges can use.
+  * Actually using the config still depends on the bridge. Trying to use the
+    config on unsupported bridges will fail to start.
+* *(bridgev2)* Added support for receiving room account data changes via
+  appservice transactions.
+* *(bridgev2)* Added `/v4` version of all login APIs to support localizable
+  messages.
+* *(bridgev2/matrix)* Added capability negotiation for login provisioning API.
+  * This is currently used for client HTTP and webauthn support.
+* *(bridgev2/matrix)* Added provisioning API for calling the viewing chat API
+  of the network connector.
+* *(bridgev2/matrix)* Added provisioning API for completing arbitrary challenges
+  from the remote network. Challenges are represented as login flows, but act on
+  an existing login instead of making a new one.
+* *(bridgev2/matrix)* Changed provisioning API to keep completed logins, so
+  clients that lost the initial complete response can get it by retrying.
+* *(bridgev2)* Changed message disappearing loop to ignore `M_NOT_FOUND` and
+  `M_FORBIDDEN` errors when redacting messages.
+* *(bridgev2)* Changed mute and room tag sync to only update Matrix when the
+  remote state actually changes. This means that changing the state on Matrix
+  won't be overridden unless the remote network actually changes it.
+* *(bridgev2)* Changed event queue to not mark users in portal on events that
+  may not actually mean the user is in the remote chat.
+* *(bridgev2)* Changed backfill queue to query the database less often when no
+  new tasks are found.
+* *(bridgev2)* Changed portal event queues to be started lazily to reduce the
+  number of goroutines that are permanently running.
+* *(bridgev2)* Changed backfill to mass insert messages after sending to Matrix.
+* *(bridgev2)* Switched bridge states to be sent with the appservice HTTP client.
+  In practice, this just means that when using an unix socket as the homeserver
+  address, `status_endpoint` will go to that socket, ignoring the configured URL.
+* *(bridgev2)* Reduced unnecessary logging in various places.
+* *(crypto)* Changed device list processing to reject changes to device identity
+  keys, as key rotation is never done in practice.
+* *(crypto)* Changed megolm decryption to refuse `m.room.redaction` events to
+  ensure encrypted redactions can't accidentally be treated as legitimate ones.
+* *(crypto)* Changed verification helper to ignore duplicate verification
+  requests.
+* *(event)* Optimized serialization of `Content` objects with both a parsed
+  struct and a raw map.
+* *(client)* Changed RequestRetryTrigger to not count towards the maximum number
+  of HTTP retries.
+* *(client)* Updated user-interactive auth struct to include the newer
+  `identifier` field in addition to the original `user`
+  (thanks to [@Henry-Hiles] in [#817]).
+* *(format)* Fixed spoilers not working correctly when wrapped in some other
+  formatting (thanks to [@Henry-Hiles] in [#772]).
+* *(pushrules)* Fixed marshaling conditions with an empty `pattern` string.
+* *(federation)* Fixed .well-known fetches not specifying user agent.
+* *(federation)* Fixed media download request errors not being returned properly.
+* *(bridgev2)* Fixed adding portal to new space after being removed from a
+  previous parent space.
+* *(bridgev2)* Fixed parent portal deletion getting stuck if some child portals
+  had the parent set, but no room created.
+* *(bridgev2)* Fixed fake MXIDs reaching reply and reaction events on Matrix in
+  some cases.
+* *(bridgev2)* Fixed race condition where a portal might not get deleted if it
+  gets created while the login is being deleted.
+* *(bridgev2)* Fixed potential races where message statuses could be sent in the
+  wrong order if a message is marked delivered immediately after being bridged.
+
+[MSC4095]: https://github.com/matrix-org/matrix-spec-proposals/pull/4095
+[MSC4553]: https://github.com/matrix-org/matrix-spec-proposals/pull/4553
+[MSC4586]: https://github.com/matrix-org/matrix-spec-proposals/pull/4586
+[MSC4588]: https://github.com/matrix-org/matrix-spec-proposals/pull/4588
+[#768]: https://github.com/mautrix/go/pull/768
+[#772]: https://github.com/mautrix/go/pull/772
+[#817]: https://github.com/mautrix/go/pull/817
 
 ## v0.33.0 (2026-11-16)
 

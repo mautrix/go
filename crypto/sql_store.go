@@ -625,6 +625,41 @@ func (store *SQLCryptoStore) GetGroupSessionsWithoutKeyBackupVersion(ctx context
 	return dbutil.NewRowIterWithError(rows, store.scanInboundGroupSession, err)
 }
 
+const markGroupSessionsBackedUpPostgresQuery = `
+	UPDATE crypto_megolm_inbound_session
+	SET key_backup_version=$1
+	WHERE account_id=$2 AND room_id=$3 AND session_id=ANY($4) AND session IS NOT NULL
+`
+
+const markGroupSessionsBackedUpSQLiteQuery = `
+	UPDATE crypto_megolm_inbound_session
+	SET key_backup_version=$1
+	WHERE account_id=$2 AND room_id=$3 AND session_id IN (%s) AND session IS NOT NULL
+`
+
+func (store *SQLCryptoStore) MarkGroupSessionsBackedUp(ctx context.Context, version id.KeyBackupVersion, sessions map[id.RoomID][]id.SessionID) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+	return store.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		for roomID, sessionIDs := range sessions {
+			for chunk := range slices.Chunk(sessionIDs, 1000) {
+				var err error
+				if store.DB.Dialect == dbutil.Postgres && PostgresArrayWrapper != nil {
+					_, err = store.DB.Exec(ctx, markGroupSessionsBackedUpPostgresQuery, version, store.AccountID, roomID, PostgresArrayWrapper(chunk))
+				} else {
+					placeholders, params := idsToParams(chunk, version, store.AccountID, roomID)
+					_, err = store.DB.Exec(ctx, fmt.Sprintf(markGroupSessionsBackedUpSQLiteQuery, placeholders), params...)
+				}
+				if err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
 // AddOutboundGroupSession stores an outbound Megolm session, along with the information about the room and involved devices.
 func (store *SQLCryptoStore) AddOutboundGroupSession(ctx context.Context, session *OutboundGroupSession) error {
 	sessionBytes, err := session.Internal.Pickle(store.PickleKey)
@@ -862,13 +897,13 @@ func (store *SQLCryptoStore) PutDevices(ctx context.Context, userID id.UserID, d
 	})
 }
 
-func userIDsToParams(users []id.UserID, prefixParams ...any) (placeholders string, params []any) {
-	queryString := make([]string, len(users))
-	params = make([]any, len(users)+len(prefixParams))
+func idsToParams[T ~string](ids []T, prefixParams ...any) (placeholders string, params []any) {
+	queryString := make([]string, len(ids))
+	params = make([]any, len(ids)+len(prefixParams))
 	copy(params, prefixParams)
-	for i, user := range users {
+	for i, item := range ids {
 		queryString[i] = fmt.Sprintf("$%d", len(prefixParams)+i+1)
-		params[i+len(prefixParams)] = user
+		params[i+len(prefixParams)] = item
 	}
 	placeholders = strings.Join(queryString, ",")
 	return
@@ -881,7 +916,7 @@ func (store *SQLCryptoStore) FilterTrackedUsers(ctx context.Context, users []id.
 	if store.DB.Dialect == dbutil.Postgres && PostgresArrayWrapper != nil {
 		rows, err = store.DB.Query(ctx, "SELECT user_id FROM crypto_tracked_user WHERE user_id = ANY($1)", PostgresArrayWrapper(users))
 	} else {
-		placeholders, params := userIDsToParams(users)
+		placeholders, params := idsToParams(users)
 		rows, err = store.DB.Query(ctx, "SELECT user_id FROM crypto_tracked_user WHERE user_id IN ("+placeholders+")", params...)
 	}
 	return dbutil.NewRowIterWithError(rows, dbutil.ScanSingleColumn[id.UserID], err).AsList()
@@ -893,7 +928,7 @@ func (store *SQLCryptoStore) MarkTrackedUsersOutdated(ctx context.Context, users
 		if store.DB.Dialect == dbutil.Postgres && PostgresArrayWrapper != nil {
 			_, err = store.DB.Exec(ctx, markUsersOutdatedPostgresQuery, PostgresArrayWrapper(chunk))
 		} else {
-			placeholders, params := userIDsToParams(chunk)
+			placeholders, params := idsToParams(chunk)
 			_, err = store.DB.Exec(ctx, fmt.Sprintf(markUsersOutdatedSQLiteQuery, placeholders), params...)
 		}
 		if err != nil {
@@ -936,7 +971,7 @@ func (store *SQLCryptoStore) IncrementTrackedUsersErrorCount(ctx context.Context
 		if store.DB.Dialect == dbutil.Postgres && PostgresArrayWrapper != nil {
 			_, err = store.DB.Exec(ctx, incrementErrorCountPostgresQuery, time.Now().Unix(), PostgresArrayWrapper(chunk))
 		} else {
-			placeholders, params := userIDsToParams(chunk, time.Now().Unix())
+			placeholders, params := idsToParams(chunk, time.Now().Unix())
 			_, err = store.DB.Exec(ctx, fmt.Sprintf(incrementErrorCountSQLiteQuery, placeholders), params...)
 		}
 		if err != nil {

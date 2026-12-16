@@ -25,18 +25,18 @@ import (
 	"maunium.net/go/mautrix/id"
 )
 
-func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) {
+func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, lastMessage *database.Message, bundledData any) bool {
 	log := zerolog.Ctx(ctx).With().Str("action", "forward backfill").Logger()
 	if !portal.forwardBackfillLock.TryLock() {
 		log.Warn().Msg("Another forward backfill is already running")
-		return
+		return false
 	}
 	defer portal.forwardBackfillLock.Unlock()
 	ctx = log.WithContext(ctx)
 	api, ok := source.Client.(BackfillingNetworkAPI)
 	if !ok {
 		log.Debug().Msg("Network API does not support backfilling")
-		return
+		return false
 	}
 	var limit int
 	var latestMessageID string
@@ -47,13 +47,13 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 		limit = portal.Bridge.Config.Backfill.MaxInitialMessages
 	}
 	if limit <= 0 {
-		return
+		return false
 	}
 	portal.backfillLock.Lock()
 	defer portal.backfillLock.Unlock()
 	if portal.backgroundCtx.Err() != nil {
 		log.Debug().Msg("Portal was deleted, not backfilling")
-		return
+		return false
 	}
 	log.Info().Str("latest_message_id", latestMessageID).Msg("Fetching messages for forward backfill")
 	resp, err := api.FetchMessages(ctx, FetchMessagesParams{
@@ -66,16 +66,19 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 	})
 	if err != nil {
 		log.Err(err).Msg("Failed to fetch messages for forward backfill")
-		return
+		return false
 	} else if resp == nil {
 		log.Debug().Msg("Didn't get backfill response")
-		return
+		return false
 	} else if len(resp.Messages) == 0 {
 		log.Debug().Msg("No messages to backfill")
+		if lastMessage == nil {
+			portal.seedBackfillTaskFromForward(ctx, resp)
+		}
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
 		}
-		return
+		return false
 	}
 	log.Debug().
 		Int("message_count", len(resp.Messages)).
@@ -95,20 +98,58 @@ func (portal *Portal) doForwardBackfill(ctx context.Context, source *UserLogin, 
 			aggressiveDedup = true
 		}
 	}
-	// TODO mark backfill queue task as done if last message is nil (-> room was empty) and HasMore is false?
 	resp.Messages = portal.cutoffMessages(ctx, resp.Messages, aggressiveDedup, true, lastMessage)
 	if len(resp.Messages) == 0 {
 		log.Warn().Msg("No messages left to backfill after cutting off old messages")
+		if lastMessage == nil {
+			portal.seedBackfillTaskFromForward(ctx, resp)
+		}
 		if resp.CompleteCallback != nil {
 			resp.CompleteCallback()
 		}
-		return
+		return false
 	}
 	err = portal.sendBackfill(ctx, source, resp.Messages, true, resp.MarkRead, false, resp.CompleteCallback)
 	if err != nil {
 		log.Err(err).Msg("Failed to send forward backfill")
-	} else {
-		portal.markBackfillReadUpTo(ctx, source, resp)
+		return false
+	}
+	portal.markBackfillReadUpTo(ctx, source, resp)
+	if lastMessage == nil {
+		portal.seedBackfillTaskFromForward(ctx, resp)
+	}
+	return portal.isPastUnreadThreshold(resp.Messages)
+}
+
+func (portal *Portal) seedBackfillTaskFromForward(ctx context.Context, resp *FetchMessagesResponse) {
+	if !resp.UpdateBackfillTask || portal.backgroundCtx.Err() != nil {
+		return
+	}
+	task, err := portal.Bridge.DB.BackfillTask.GetNextForPortal(ctx, portal.PortalKey, false)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to get backfill task to update from forward backfill")
+		return
+	} else if task == nil || task.Cursor != "" || task.BatchCount > 0 || !task.DispatchedAt.IsZero() {
+		return
+	}
+	task.Cursor = resp.Cursor
+	task.IsDone = !resp.HasMore
+	task.QueueDone = task.IsDone
+	if len(resp.Messages) > 0 {
+		task.OldestMessageID = resp.Messages[0].ID
+	}
+	batchDelay := time.Duration(portal.Bridge.Config.Backfill.Queue.BatchDelay) * time.Second
+	if task.IsDone {
+		task.CompletedAt = time.Now()
+		task.NextDispatchMinTS = task.CompletedAt.Add(batchDelay)
+	} else if task.Cursor != "" {
+		if nextTS := time.Now().Add(batchDelay); nextTS.After(task.NextDispatchMinTS) {
+			task.NextDispatchMinTS = nextTS
+		}
+	}
+	err = portal.Bridge.DB.BackfillTask.Update(ctx, task)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to update backfill task from forward backfill")
 	}
 }
 
@@ -130,6 +171,7 @@ func (portal *Portal) markBackfillReadUpTo(ctx context.Context, source *UserLogi
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Time("read_up_to", resp.ReadUpTo).Msg("Failed to get read target after backfill")
 	} else if target != nil {
+		portal.saveLastRead(ctx, source, target.Timestamp)
 		err = dp.MarkRead(ctx, portal.MXID, target.MXID, time.Now())
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to mark room as read after backfill")
@@ -235,6 +277,10 @@ func (portal *Portal) doBackwardsBackfill(ctx context.Context, source *UserLogin
 		if firstMessage != nil && firstMessage.Timestamp.Unix() == 0 {
 			task.IsDone = true
 			task.QueueDone = true
+			return false, nil
+		}
+		if task.IsDone {
+			log.Debug().Msg("No messages left after cutting off too new messages, marking backfill task as done")
 			return false, nil
 		}
 		return false, errNoMessagesLeftAfterCutoff
@@ -481,6 +527,7 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 		}
 		if part.DontBridge {
 			dbMessage.SetFakeMXID()
+			partMap[part.ID] = dbMessage
 			out.DBMessages = append(out.DBMessages, dbMessage)
 			continue
 		}
@@ -534,10 +581,11 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 		if reaction.Timestamp.IsZero() {
 			reaction.Timestamp = msg.Timestamp.Add(10 * time.Millisecond)
 		}
-		//lint:ignore SA4006 it's a todo
 		targetPart, ok := partMap[*reaction.TargetPart]
 		if !ok {
 			// TODO warning log and/or skip reaction?
+		} else if targetPart.HasFakeMXID() {
+			continue
 		}
 		reactionMXID := portal.Bridge.Matrix.GenerateReactionEventID(portal.MXID, targetPart, reaction.Sender.Sender, reaction.EmojiID)
 		dbReaction := &database.Reaction{
@@ -545,11 +593,14 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 			MessageID:     msg.ID,
 			MessagePartID: *reaction.TargetPart,
 			SenderID:      reaction.Sender.Sender,
+			SenderMXID:    reactionIntent.GetMXID(),
 			EmojiID:       reaction.EmojiID,
 			MXID:          reactionMXID,
 			Timestamp:     reaction.Timestamp,
-			Emoji:         reaction.Emoji,
 			Metadata:      reaction.DBMetadata,
+		}
+		if reaction.EmojiID == "" {
+			dbReaction.Emoji = reaction.Emoji
 		}
 		out.Events = append(out.Events, &event.Event{
 			Sender:    reactionIntent.GetMXID(),
@@ -570,6 +621,58 @@ func (portal *Portal) compileBatchMessage(ctx context.Context, source *UserLogin
 		})
 		out.DBReactions = append(out.DBReactions, dbReaction)
 		out.Extras = append(out.Extras, &MatrixSendExtra{ReactionMeta: dbReaction})
+	}
+	for _, vote := range msg.PollVotes {
+		if vote == nil || vote.ID == "" {
+			continue
+		}
+		voteIntent, ok := portal.GetIntentFor(ctx, vote.Sender, source, RemoteEventMessage)
+		if !ok {
+			continue
+		}
+		if vote.TargetPart == nil {
+			vote.TargetPart = &partIDs[0]
+		}
+		targetPart, ok := partMap[*vote.TargetPart]
+		if !ok || targetPart.HasFakeMXID() {
+			continue
+		}
+		if vote.Timestamp.IsZero() {
+			vote.Timestamp = msg.Timestamp.Add(10 * time.Millisecond)
+		}
+		existing, err := portal.Bridge.DB.Message.GetFirstPartByID(ctx, portal.Receiver, vote.ID)
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Str("vote_id", string(vote.ID)).Msg("Failed to check for existing poll vote")
+			continue
+		} else if existing != nil {
+			continue
+		}
+		part := vote.toConvertedMessage(targetPart.MXID).Parts[0]
+		evtID := portal.Bridge.Matrix.GenerateDeterministicEventID(portal.MXID, portal.PortalKey, vote.ID, part.ID)
+		dbMessage := &database.Message{
+			ID:               vote.ID,
+			PartID:           part.ID,
+			MXID:             evtID,
+			Room:             portal.PortalKey,
+			SenderID:         vote.Sender.Sender,
+			SenderMXID:       voteIntent.GetMXID(),
+			Timestamp:        vote.Timestamp,
+			Metadata:         part.DBMetadata,
+			IsDoublePuppeted: voteIntent.IsDoublePuppet(),
+		}
+		out.Events = append(out.Events, &event.Event{
+			Sender:    voteIntent.GetMXID(),
+			Type:      part.Type,
+			Timestamp: vote.Timestamp.UnixMilli(),
+			ID:        evtID,
+			RoomID:    portal.MXID,
+			Content: event.Content{
+				Parsed: part.Content,
+				Raw:    part.Extra,
+			},
+		})
+		out.Extras = append(out.Extras, &MatrixSendExtra{MessageMeta: dbMessage, StreamOrder: msg.StreamOrder})
+		out.DBMessages = append(out.DBMessages, dbMessage)
 	}
 	if firstPart != nil && !inThread && portal.Bridge.Config.Backfill.Threads.MaxInitialMessages > 0 && msg.ShouldBackfillThread {
 		portal.fetchThreadInsideBatch(ctx, source, firstPart, out)
@@ -610,6 +713,7 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 	}
 	if markRead {
 		req.MarkReadBy = source.UserMXID
+		portal.saveLastRead(ctx, source, messages[len(messages)-1].Timestamp)
 	}
 	if portal.backgroundCtx.Err() != nil {
 		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not sending backfill messages")
@@ -624,13 +728,46 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not saving backfilled messages")
 		return nil
 	}
-	// TODO mass insert disappearing messages
-	for _, msg := range out.Disappear {
-		portal.Bridge.DisappearLoop.Add(ctx, msg)
+	portal.saveBackfillBatch(ctx, out)
+	return nil
+}
+
+func (portal *Portal) saveBackfillBatch(ctx context.Context, out *compileBatchOutput) {
+	if len(out.Disappear) == 0 && len(out.DBMessages) == 0 && len(out.DBReactions) == 0 {
+		return
 	}
-	// TODO mass insert db messages
+	err := portal.Bridge.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		if err := portal.Bridge.DB.DisappearingMessage.MassPut(ctx, portal.MXID, out.Disappear); err != nil {
+			return err
+		}
+		if err := portal.Bridge.DB.Message.MassInsert(ctx, portal.PortalKey, out.DBMessages); err != nil {
+			return err
+		}
+		if err := portal.Bridge.DB.Reaction.MassUpsert(ctx, portal.PortalKey, out.DBReactions); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err == nil {
+		if len(out.Disappear) > 0 {
+			portal.Bridge.DisappearLoop.schedule(ctx, out.Disappear...)
+		}
+		return
+	}
+	if ctx.Err() != nil || portal.backgroundCtx.Err() != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save backfilled messages in transaction")
+		return
+	}
+	zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to save backfilled messages in transaction, retrying individually")
+	portal.saveBackfillBatchIndividually(ctx, out)
+}
+
+func (portal *Portal) saveBackfillBatchIndividually(ctx context.Context, out *compileBatchOutput) {
+	for _, msg := range out.Disappear {
+		_ = portal.Bridge.DisappearLoop.Add(ctx, msg)
+	}
 	for _, msg := range out.DBMessages {
-		err = portal.Bridge.DB.Message.Insert(ctx, msg)
+		err := portal.Bridge.DB.Message.Insert(ctx, msg)
 		if err != nil {
 			logEvt := zerolog.Ctx(ctx).Err(err).
 				Str("message_id", string(msg.ID)).
@@ -653,9 +790,8 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 			logEvt.Msg("Failed to insert backfilled message to database")
 		}
 	}
-	// TODO mass insert db reactions
 	for _, react := range out.DBReactions {
-		err = portal.Bridge.DB.Reaction.Upsert(ctx, react)
+		err := portal.Bridge.DB.Reaction.Upsert(ctx, react)
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).
 				Str("message_id", string(react.MessageID)).
@@ -666,7 +802,6 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 				Msg("Failed to insert backfilled reaction to database")
 		}
 	}
-	return nil
 }
 
 func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin, messages []*BackfillMessage, markRead bool) error {
@@ -689,7 +824,12 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 			return res.Error
 		}
 		if len(dbMessages) > 0 {
-			lastPart = dbMessages[len(dbMessages)-1].MXID
+			for _, part := range slices.Backward(dbMessages) {
+				if !part.HasFakeMXID() {
+					lastPart = part.MXID
+					break
+				}
+			}
 			for _, reaction := range msg.Reactions {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -709,8 +849,11 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 						// TODO warning log and/or skip reaction?
 					}
 				}
+				if targetPart.HasFakeMXID() {
+					continue
+				}
 				portal.sendConvertedReaction(
-					ctx, reaction.Sender.Sender, reactionIntent, targetPart, reaction.EmojiID, reaction.Emoji,
+					ctx, source, reaction.Sender.Sender, reactionIntent, targetPart, reaction.EmojiID, reaction.Emoji,
 					reaction.Timestamp, reaction.DBMetadata, reaction.ExtraContent,
 					func(z *zerolog.Event) *zerolog.Event {
 						return z.
@@ -721,11 +864,13 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 					},
 				)
 			}
+			portal.sendLegacyBackfillPollVotes(ctx, source, msg, dbMessages)
 		}
 	}
-	if markRead {
+	if markRead && lastPart != "" {
 		dp := source.User.DoublePuppet(ctx)
 		if dp != nil {
+			portal.saveLastRead(ctx, source, messages[len(messages)-1].Timestamp)
 			err := dp.MarkRead(ctx, portal.MXID, lastPart, time.Now())
 			if err != nil {
 				zerolog.Ctx(ctx).Err(err).Msg("Failed to mark room as read after backfill")
@@ -733,4 +878,50 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 		}
 	}
 	return nil
+}
+
+func (portal *Portal) sendLegacyBackfillPollVotes(ctx context.Context, source *UserLogin, msg *BackfillMessage, dbMessages []*database.Message) {
+	for _, vote := range msg.PollVotes {
+		if ctx.Err() != nil {
+			return
+		}
+		if vote == nil || vote.ID == "" {
+			continue
+		}
+		voteIntent, ok := portal.GetIntentFor(ctx, vote.Sender, source, RemoteEventMessage)
+		if !ok {
+			continue
+		}
+		targetPart := dbMessages[0]
+		if vote.TargetPart != nil {
+			targetPartIdx := slices.IndexFunc(dbMessages, func(dbMsg *database.Message) bool {
+				return dbMsg.PartID == *vote.TargetPart
+			})
+			if targetPartIdx == -1 {
+				continue
+			}
+			targetPart = dbMessages[targetPartIdx]
+		}
+		if targetPart.HasFakeMXID() {
+			continue
+		}
+		existing, err := portal.Bridge.DB.Message.GetFirstPartByID(ctx, portal.Receiver, vote.ID)
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Str("vote_id", string(vote.ID)).Msg("Failed to check for existing poll vote")
+			continue
+		} else if existing != nil {
+			continue
+		}
+		ts := vote.Timestamp
+		if ts.IsZero() {
+			ts = msg.Timestamp.Add(10 * time.Millisecond)
+		}
+		portal.sendConvertedMessage(ctx, source, vote.ID, voteIntent, vote.Sender.Sender, vote.toConvertedMessage(targetPart.MXID), ts, msg.StreamOrder, func(z *zerolog.Event) *zerolog.Event {
+			return z.
+				Str("message_id", string(vote.ID)).
+				Str("target_message_id", string(msg.ID)).
+				Any("sender_id", vote.Sender).
+				Time("message_ts", ts)
+		}, true)
+	}
 }

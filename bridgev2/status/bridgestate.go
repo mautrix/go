@@ -80,7 +80,10 @@ const (
 	UserActionRestart    BridgeStateUserAction = "RESTART"
 )
 
-const InfoKeyNotice = "notice"
+const (
+	InfoKeyNotice    = "notice"
+	InfoKeyChallenge = "challenge"
+)
 
 type RemoteProfile struct {
 	Phone    string              `json:"phone,omitempty"`

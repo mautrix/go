@@ -47,7 +47,9 @@ func (cont *CommandContainer[MetaType]) collectHandlers(into exmaps.Set[*Handler
 	cont.lock.RLock()
 	defer cont.lock.RUnlock()
 	for _, handler := range cont.commands {
-		into.Add(handler)
+		if handler.Func != nil {
+			into.Add(handler)
+		}
 		if handler.subcommandContainer != nil {
 			handler.subcommandContainer.collectHandlers(into)
 		}

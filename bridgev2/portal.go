@@ -91,8 +91,9 @@ type Portal struct {
 	typingUpdaterRunning  bool
 	lastMatrixTyping      time.Time
 
-	outgoingMessages     map[networkid.TransactionID]*outgoingMessage
-	outgoingMessagesLock sync.Mutex
+	outgoingMessages           map[networkid.TransactionID]*outgoingMessage
+	outgoingMessagesLock       sync.Mutex
+	outgoingTimeoutLoopRunning bool
 
 	roomCreateLock   sync.Mutex
 	cancelRoomCreate atomic.Pointer[context.CancelFunc]
@@ -107,8 +108,11 @@ type Portal struct {
 	events         chan portalEvent
 	eventsSendLock sync.RWMutex
 
-	eventsLock sync.Mutex
-	eventIdx   int
+	eventsLock       sync.Mutex
+	eventIdx         int
+	eventLoopRunning bool
+
+	channelFullLogged atomic.Int64
 
 	backfillLock             sync.Mutex
 	forwardBackfillLock      sync.Mutex
@@ -178,12 +182,8 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 		}
 	}
 	portal.updateLogger()
-	if cfg := br.Network.GetCapabilities().OutgoingMessageTimeouts; cfg != nil {
-		go portal.pendingMessageTimeoutLoop(portal.Log.WithContext(portal.backgroundCtx), cfg)
-	}
 	if br.Config.PortalEventBuffer != 0 {
 		portal.events = make(chan portalEvent, br.Config.PortalEventBuffer)
-		go portal.eventLoop()
 	}
 	return portal, nil
 }
@@ -382,43 +382,67 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		}
 		select {
 		case portal.events <- evt:
+			portal.startEventLoop()
 			return EventHandlingResultQueued
 		case <-portal.deleted:
 			return EventHandlingResultIgnored
 		default:
-			zerolog.Ctx(ctx).Error().
+			zerolog.Ctx(ctx).Warn().
 				Str("portal_id", string(portal.ID)).
 				Msg("Portal event channel is full, queue will block")
 			for {
 				select {
 				case portal.events <- evt:
+					portal.startEventLoop()
 					return EventHandlingResultQueued
 				case <-portal.deleted:
 					return EventHandlingResultIgnored
-				case <-time.After(5 * time.Second):
-					zerolog.Ctx(ctx).Error().
-						Str("portal_id", string(portal.ID)).
-						Msg("Portal event channel is still full")
+				case <-time.After(1 * time.Minute):
+					prevLogAt := portal.channelFullLogged.Load()
+					now := time.Now().Unix()
+					if prevLogAt+55 < now && portal.channelFullLogged.CompareAndSwap(prevLogAt, now) {
+						zerolog.Ctx(ctx).Warn().
+							Str("portal_id", string(portal.ID)).
+							Msg("Portal event channel is still full")
+					}
 				}
 			}
 		}
 	}
 }
 
+func (portal *Portal) startEventLoop() {
+	portal.eventsLock.Lock()
+	defer portal.eventsLock.Unlock()
+	if !portal.eventLoopRunning {
+		portal.eventLoopRunning = true
+		go portal.eventLoop()
+	}
+}
+
 func (portal *Portal) eventLoop() {
-	for i := 0; ; i++ {
+	for {
 		select {
 		case rawEvt := <-portal.events:
 			if rawEvt == nil {
 				return
 			}
+			portal.eventIdx++
 			if portal.Bridge.Config.AsyncEvents {
-				go portal.handleSingleEventWithDelayLogging(i, rawEvt)
+				go portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
 			} else {
-				portal.handleSingleEventWithDelayLogging(i, rawEvt)
+				portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
 			}
 		case <-portal.deleted:
 			return
+		default:
+			portal.eventsLock.Lock()
+			if len(portal.events) == 0 {
+				portal.eventLoopRunning = false
+				portal.eventsLock.Unlock()
+				return
+			}
+			portal.eventsLock.Unlock()
 		}
 	}
 }
@@ -637,7 +661,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 	case *portalRemoteEvent:
 		res = portal.handleRemoteEvent(ctx, evt.source, evt.evtType, evt.evt)
 	case *portalCreateEvent:
-		err := portal.createMatrixRoomInLoop(evt.ctx, evt.source, evt.info, nil)
+		err := portal.createMatrixRoomInLoop(evt.ctx, evt.source, evt.info, nil, false)
 		res.Success = err == nil
 		evt.cb(err)
 	default:
@@ -847,6 +871,8 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	if login == nil {
 		if isStateRequest {
 			return EventHandlingResultFailed.WithMSSError(ErrCantRelayStateRequest)
+		} else if evt.Type.IsAccountData() {
+			return EventHandlingResultFailed.WithMSSError(ErrCantRelayAccountData)
 		}
 		login = portal.Relay
 		origSender = &OrigSender{
@@ -1033,11 +1059,8 @@ func (portal *Portal) callReadReceiptHandler(
 			return
 		}
 	}
-	if userPortal == nil {
-		userPortal = database.UserPortalFor(login.UserLogin, portal.PortalKey)
-	} else {
+	if userPortal != nil {
 		evt.LastRead = userPortal.LastRead
-		userPortal = userPortal.CopyWithoutValues()
 	}
 	err := rrClient.HandleMatrixReadReceipt(ctx, evt)
 	if err != nil {
@@ -1045,12 +1068,15 @@ func (portal *Portal) callReadReceiptHandler(
 		return
 	}
 	if !evt.Receipt.IsThread() {
-		userPortal.LastRead = evt.ReadUpTo
-		err = portal.Bridge.DB.UserPortal.Put(ctx, userPortal)
-		if err != nil {
-			zerolog.Ctx(ctx).Err(err).Msg("Failed to save user portal metadata")
-		}
+		portal.saveLastRead(ctx, login, evt.ReadUpTo)
 		portal.startDisappearingAfterRead(ctx, login, evt.ReadUpTo, evt.Receipt.Timestamp, true)
+	}
+}
+
+func (portal *Portal) saveLastRead(ctx context.Context, login *UserLogin, ts time.Time) {
+	err := portal.Bridge.DB.UserPortal.UpdateLastRead(ctx, login.UserLogin, portal.PortalKey, ts)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save last read timestamp")
 	}
 }
 
@@ -1528,9 +1554,14 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	if evt.Content != nil && evt.Content.BeeperDisappearingTimer != nil {
 		pending.disappearSetting = database.DisappearingSettingFromEvent(evt.Content.BeeperDisappearingTimer)
 	}
+	timeoutCfg := evt.Portal.Bridge.Network.GetCapabilities().OutgoingMessageTimeouts
 	evt.Portal.outgoingMessagesLock.Lock()
 	evt.Portal.outgoingMessages[txnID] = pending
 	evt.pendingSaves = append(evt.pendingSaves, pending)
+	if timeoutCfg != nil && !evt.Portal.outgoingTimeoutLoopRunning {
+		evt.Portal.outgoingTimeoutLoopRunning = true
+		go evt.Portal.pendingMessageTimeoutLoop(evt.Portal.Log.WithContext(evt.Portal.backgroundCtx), timeoutCfg)
+	}
 	evt.Portal.outgoingMessagesLock.Unlock()
 }
 
@@ -1586,7 +1617,9 @@ func (portal *Portal) pendingMessageTimeoutLoop(ctx context.Context, cfg *Outgoi
 	for {
 		select {
 		case <-ticker.C:
-			portal.checkPendingMessages(ctx, cfg)
+			if !portal.checkPendingMessages(ctx, cfg) {
+				return
+			}
 		case <-ctx.Done():
 			return
 		}
@@ -1604,10 +1637,10 @@ func (portal *Portal) isOutgoingMessagePending(mxid id.EventID) bool {
 	return false
 }
 
-func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) {
+func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTimeoutConfig) (stillPending bool) {
 	if login := portal.Bridge.GetCachedUserLoginByID(portal.Receiver); login != nil {
 		if suppressor, ok := login.Client.(OutgoingTimeoutSuppressingNetworkAPI); ok && suppressor.SuppressOutgoingTimeouts() {
-			return
+			return true
 		}
 	}
 	portal.outgoingMessagesLock.Lock()
@@ -1620,9 +1653,15 @@ func (portal *Portal) checkPendingMessages(ctx context.Context, cfg *OutgoingTim
 			} else if cfg.NoAckTimeout > 0 && time.Since(msg.db.Timestamp) > cfg.NoAckTimeout {
 				msg.timeouted = true
 				portal.sendErrorStatus(ctx, msg.evt, ErrRemoteAckTimeout.WithMessage(cfg.NoAckMessage))
+			} else {
+				stillPending = true
 			}
 		}
 	}
+	if !stillPending {
+		portal.outgoingTimeoutLoopRunning = false
+	}
+	return
 }
 
 func (portal *Portal) handleMatrixEdit(
@@ -2768,14 +2807,11 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		log.Debug().Msg("Dropping event from deleted login")
 		return EventHandlingResultIgnored
 	}
-	if portal.MXID == "" {
+	if portal.MXID == "" && evtType != RemoteEventChatDelete {
 		mcp, ok := evt.(RemoteEventThatMayCreatePortal)
 		if !ok || !mcp.ShouldCreatePortal() || !portal.Bridge.Config.PortalCreateFilter.ShouldAllow(source.ID, portal.PortalKey) {
 			if infoChange, ok := evt.(RemoteChatInfoChange); ok && evtType == RemoteEventChatInfoChange && portal.ParentKey.ID != "" && portal.updateParentWithoutRoom(ctx, source, infoChange) {
-				if postHandler, ok := evt.(RemotePostHandler); ok {
-					postHandler.PostHandle(ctx, portal)
-				}
-				return EventHandlingResultSuccess
+				return portal.callPostHandler(ctx, evt, EventHandlingResultSuccess)
 			}
 			log.Debug().Msg("Dropping event as portal doesn't exist")
 			return EventHandlingResultIgnored
@@ -2794,18 +2830,14 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 		if ok {
 			bundle = bundleProvider.GetBundledBackfillData()
 		}
-		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle)
+		err = portal.createMatrixRoomInLoop(ctx, source, info, bundle, evtType == RemoteEventChatResync)
 		if err != nil {
 			log.Err(err).Msg("Failed to create portal to handle event")
-			return EventHandlingResultFailed.WithError(err)
+			return portal.callPostHandler(ctx, evt, EventHandlingResultFailed.WithError(err))
 		}
 		if evtType == RemoteEventChatResync {
 			log.Debug().Msg("Not handling chat resync event further as portal was created by it")
-			postHandler, ok := evt.(RemotePostHandler)
-			if ok {
-				postHandler.PostHandle(ctx, portal)
-			}
-			return EventHandlingResultSuccess
+			return portal.callPostHandler(ctx, evt, EventHandlingResultSuccess)
 		}
 	}
 
@@ -2853,11 +2885,19 @@ func (portal *Portal) handleRemoteEvent(ctx context.Context, source *UserLogin, 
 	default:
 		log.Warn().Msg("Got remote event with unknown type")
 	}
+	return portal.callPostHandler(ctx, evt, res)
+}
+
+func (portal *Portal) callPostHandler(ctx context.Context, evt RemoteEvent, res EventHandlingResult) EventHandlingResult {
+	postHandlerWithRes, ok := evt.(RemotePostHandlerWithResult)
+	if ok {
+		return postHandlerWithRes.PostHandleWithResult(ctx, portal, res)
+	}
 	postHandler, ok := evt.(RemotePostHandler)
 	if ok {
 		postHandler.PostHandle(ctx, portal)
 	}
-	return
+	return res
 }
 
 func (portal *Portal) ensureFunctionalMember(ctx context.Context, ghost *Ghost) {
@@ -3170,6 +3210,16 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	textContent := msg
 	if msg.NewContent != nil {
 		textContent = msg.NewContent
+	} else if msg.MSC4553Forwarded != nil {
+		msg.MinimizeForwardedFallback()
+		if newSize := messageContentSize(content, msg); newSize <= limit {
+			zerolog.Ctx(ctx).Debug().
+				Int("original_size", origSize).
+				Int("new_size", newSize).
+				Msg("Cut off forwarded message fallback header to fit within event size limit")
+			return
+		}
+		textContent = msg.MSC4553Forwarded.Content
 	}
 	for _, mentions := range []*event.Mentions{msg.Mentions, textContent.Mentions} {
 		if mentions != nil {
@@ -3178,6 +3228,13 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	}
 	if textContent.FormattedBody != "" && len(textContent.Body) > 500 {
 		textContent.Body = truncateMessageText(textContent.Body, 500, false) + "[...]"
+	}
+	previews := len(textContent.BeeperLinkPreviews) + len(textContent.LinkPreviews)
+	for len(textContent.BeeperLinkPreviews) > 0 && messageContentSize(content, msg) > limit {
+		textContent.BeeperLinkPreviews = textContent.BeeperLinkPreviews[:len(textContent.BeeperLinkPreviews)-1]
+	}
+	for len(textContent.LinkPreviews) > 0 && messageContentSize(content, msg) > limit {
+		textContent.LinkPreviews = textContent.LinkPreviews[:len(textContent.LinkPreviews)-1]
 	}
 	if excess := messageContentSize(content, msg) - limit; excess > 0 {
 		if textContent.FormattedBody != "" {
@@ -3189,7 +3246,8 @@ func (portal *Portal) cutOffLongMessage(ctx context.Context, content *event.Cont
 	newSize := messageContentSize(content, msg)
 	evt := zerolog.Ctx(ctx).Warn().
 		Int("original_size", origSize).
-		Int("new_size", newSize)
+		Int("new_size", newSize).
+		Int("dropped_link_previews", previews-len(textContent.BeeperLinkPreviews)-len(textContent.LinkPreviews))
 	if newSize > limit {
 		evt = evt.
 			Int("limit", limit).
@@ -3769,6 +3827,8 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
 		return EventHandlingResultIgnored
+	} else if targetMessage.HasFakeMXID() {
+		return EventHandlingResultIgnored
 	}
 	var existingReactions []*database.Reaction
 	if _, ok := evt.(RemoteEventWithTargetPart); ok {
@@ -3797,7 +3857,7 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 			}
 		}
 		portal.sendConvertedReaction(
-			ctx, new.Sender.Sender, intent, targetMessage, new.EmojiID, new.Emoji,
+			ctx, source, new.Sender.Sender, intent, targetMessage, new.EmojiID, new.Emoji,
 			new.Timestamp, new.DBMetadata, new.ExtraContent,
 			func(z *zerolog.Event) *zerolog.Event {
 				return z.
@@ -3909,9 +3969,16 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
 		return EventHandlingResultIgnored
+	} else if targetMessage.HasFakeMXID() {
+		return EventHandlingResultIgnored
 	}
 	emoji, emojiID := evt.GetReactionEmoji()
-	existingReaction, err := portal.Bridge.DB.Reaction.GetByID(ctx, portal.Receiver, targetMessage.ID, targetMessage.PartID, evt.GetSender().Sender, emojiID)
+	var existingReaction *database.Reaction
+	if _, ok := evt.(RemoteEventWithTargetPart); ok {
+		existingReaction, err = portal.Bridge.DB.Reaction.GetByID(ctx, portal.Receiver, targetMessage.ID, targetMessage.PartID, evt.GetSender().Sender, emojiID)
+	} else {
+		existingReaction, err = portal.Bridge.DB.Reaction.GetByIDWithoutMessagePart(ctx, portal.Receiver, targetMessage.ID, evt.GetSender().Sender, emojiID)
+	}
 	if err != nil {
 		log.Err(err).Msg("Failed to check if reaction is a duplicate")
 		return EventHandlingResultFailed.WithError(err)
@@ -3940,13 +4007,18 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 		}, &MatrixSendExtra{Timestamp: ts})
 		if err != nil {
 			log.Err(err).Msg("Failed to redact old reaction")
+		} else if existingReaction.MessagePartID != targetMessage.PartID {
+			err = portal.Bridge.DB.Reaction.Delete(ctx, existingReaction)
+			if err != nil {
+				log.Err(err).Msg("Failed to delete old reaction from database")
+			}
 		}
 	}
-	return portal.sendConvertedReaction(ctx, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, dbMetadata, extra, nil)
+	return portal.sendConvertedReaction(ctx, source, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, dbMetadata, extra, nil)
 }
 
 func (portal *Portal) sendConvertedReaction(
-	ctx context.Context, senderID networkid.UserID, intent MatrixAPI, targetMessage *database.Message,
+	ctx context.Context, source *UserLogin, senderID networkid.UserID, intent MatrixAPI, targetMessage *database.Message,
 	emojiID networkid.EmojiID, emoji string, ts time.Time, dbMetadata any, extraContent map[string]any,
 	logContext func(*zerolog.Event) *zerolog.Event,
 ) EventHandlingResult {
@@ -3969,7 +4041,7 @@ func (portal *Portal) sendConvertedReaction(
 	if emojiID == "" {
 		dbReaction.Emoji = emoji
 	}
-	resp, err := intent.SendMessage(ctx, portal.MXID, event.EventReaction, &event.Content{
+	resp, err := portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventReaction, &event.Content{
 		Parsed: &event.ReactionEventContent{
 			RelatesTo: event.RelatesTo{
 				Type:    event.RelAnnotation,
@@ -4218,22 +4290,27 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 			threadReadingIntent, _ = intent.(ThreadReadingMatrixAPI)
 		}
 	}
+	sevt, evtOK := evt.(RemoteReadReceiptWithStreamOrder)
+	soIntent, soIntentOK := intent.(StreamOrderReadingMatrixAPI)
+	if lastTarget == nil && (!evtOK || !soIntentOK || sevt.GetReadUpToStreamOrder() == 0) {
+		log.Warn().Msg("No target message found for read receipt")
+		return EventHandlingResultIgnored
+	}
+	if lastTarget != nil {
+		readUpTo = lastTarget.Timestamp
+	} else if readUpTo.IsZero() {
+		readUpTo = getEventTS(evt)
+	}
+	if sender.IsFromMe && threadReadingIntent == nil {
+		portal.saveLastRead(ctx, source, readUpTo)
+	}
 	var addTargetLog func(evt *zerolog.Event) *zerolog.Event
 	if lastTarget == nil {
-		sevt, evtOK := evt.(RemoteReadReceiptWithStreamOrder)
-		soIntent, soIntentOK := intent.(StreamOrderReadingMatrixAPI)
-		if !evtOK || !soIntentOK || sevt.GetReadUpToStreamOrder() == 0 {
-			log.Warn().Msg("No target message found for read receipt")
-			return EventHandlingResultIgnored
-		}
 		targetStreamOrder := sevt.GetReadUpToStreamOrder()
 		addTargetLog = func(evt *zerolog.Event) *zerolog.Event {
 			return evt.Int64("target_stream_order", targetStreamOrder)
 		}
 		err = soIntent.MarkStreamOrderRead(ctx, portal.MXID, targetStreamOrder, getEventTS(evt))
-		if readUpTo.IsZero() {
-			readUpTo = getEventTS(evt)
-		}
 	} else {
 		addTargetLog = func(evt *zerolog.Event) *zerolog.Event {
 			return evt.Stringer("target_mxid", lastTarget.MXID)
@@ -4243,7 +4320,6 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 		} else {
 			err = intent.MarkRead(ctx, portal.MXID, lastTarget.MXID, getEventTS(evt))
 		}
-		readUpTo = lastTarget.Timestamp
 	}
 	if err != nil {
 		if !sender.IsFromMe && errors.Is(err, mautrix.MForbidden) {
@@ -4426,6 +4502,9 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 					log.Debug().Msg("Deleted own user portal row from database")
 				}
 			}
+			if portal.MXID == "" {
+				return EventHandlingResultSuccess
+			}
 			_, err = portal.sendStateWithIntentOrBot(
 				ctx,
 				source.User.DoublePuppet(ctx),
@@ -4443,7 +4522,7 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			}
 		}
 	}
-	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() && portal.RoomType == database.RoomTypeSpace {
+	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() {
 		children, err := portal.Bridge.GetChildPortals(ctx, portal.PortalKey)
 		if err != nil {
 			log.Err(err).Msg("Failed to fetch children to delete")
@@ -4473,6 +4552,9 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		log.Err(err).Msg("Failed to delete portal from database")
 		return EventHandlingResultFailed.WithError(err)
 	}
+	if portal.MXID == "" {
+		return EventHandlingResultSuccess
+	}
 	// The event context has likely been canceled by delete, so use a background context for the delete call
 	noCancelCtx := log.WithContext(portal.Bridge.BackgroundCtx)
 	err = portal.Bridge.Bot.DeleteRoom(noCancelCtx, portal.MXID, false)
@@ -4486,8 +4568,8 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 }
 
 func (portal *Portal) HandleRemoteBackfill(ctx context.Context, source *UserLogin, backfill RemoteBackfill) EventHandlingResult {
-	if !portal.Bridge.Config.Backfill.Enabled {
-		zerolog.Ctx(ctx).Debug().Msg("Ignoring async backfill event because backfill is disabled")
+	if !portal.Bridge.Config.Backfill.Enabled || !portal.Bridge.Config.Backfill.Queue.AnyEnabled() {
+		zerolog.Ctx(ctx).Debug().Msg("Ignoring async backfill event because backfill queue is disabled")
 		return EventHandlingResultIgnored
 	}
 	data, err := backfill.GetBackfillData(ctx, portal)
@@ -5199,13 +5281,13 @@ func (portal *Portal) syncParticipants(
 		if member.PowerLevel != nil {
 			powerChanged = currentPower.EnsureUserLevelAs(portal.Bridge.Bot.GetMXID(), extraUserID, *member.PowerLevel) || powerChanged
 		}
-		currentMember, ok := currentMembers[extraUserID]
+		currentMember := currentMembers[extraUserID]
 		delete(currentMembers, extraUserID)
-		if ok && currentMember.Membership == member.Membership {
-			return false
-		}
 		if currentMember == nil {
 			currentMember = &event.MemberEventContent{Membership: event.MembershipLeave}
+		}
+		if currentMember.Membership == member.Membership {
+			return false
 		}
 		if member.PrevMembership != "" && member.PrevMembership != currentMember.Membership {
 			log.Trace().
@@ -5390,7 +5472,7 @@ func (portal *Portal) updateUserLocalInfo(ctx context.Context, info *UserLocalPo
 		prev = database.UserPortalFor(source.UserLogin, portal.PortalKey)
 	}
 	update := prev.CopyWithoutValues()
-	if info.MutedUntil != nil {
+	if info.MutedUntil != nil && portal.Bridge.Config.BridgeMute {
 		mutedUntil := normalizeMutedUntil(*info.MutedUntil)
 		known := !prev.MutedUntil.IsZero()
 		if !known || !normalizeMutedUntil(prev.MutedUntil).Equal(mutedUntil) || didJustCreate {
@@ -5784,7 +5866,7 @@ func (portal *Portal) CreateMatrixRoom(ctx context.Context, source *UserLogin, i
 	}
 }
 
-func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any) error {
+func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLogin, info *ChatInfo, backfillBundle any, archiveIfOld bool) error {
 	cancellableCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	portal.cancelRoomCreate.CompareAndSwap(nil, &cancel)
@@ -6011,13 +6093,16 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 		}
 	}
 	portal.addToUserSpaces(ctx)
+	markDone := info.UserLocal != nil && info.UserLocal.DoneOnCreate
 	if info.CanBackfill &&
 		portal.Bridge.Config.Backfill.Enabled &&
 		portal.RoomType != database.RoomTypeSpace &&
 		!portal.Bridge.Background {
-		portal.doForwardBackfill(ctx, source, nil, backfillBundle)
+		pastUnreadThreshold := portal.doForwardBackfill(ctx, source, nil, backfillBundle)
+		isFavourite := info.UserLocal != nil && info.UserLocal.Tag != nil && *info.UserLocal.Tag == event.RoomTagFavourite
+		markDone = markDone || (archiveIfOld && pastUnreadThreshold && !isFavourite)
 	}
-	if info.UserLocal != nil && info.UserLocal.DoneOnCreate {
+	if markDone {
 		if dp, ok := source.User.DoublePuppet(ctx).(MarkAsDoneMatrixAPI); ok {
 			if err = dp.MarkAsDone(ctx, portal.MXID); err != nil {
 				log.Err(err).Msg("Failed to mark room as done after creation")

@@ -182,6 +182,8 @@ type LinkPreview struct {
 	ImageWidth  IntOrString `json:"og:image:width,omitempty,omitzero"`
 	ImageHeight IntOrString `json:"og:image:height,omitempty,omitzero"`
 	ImageType   string      `json:"og:image:type,omitempty"`
+
+	Extra map[string]any `json:",embed,unknown"`
 }
 
 // BeeperLinkPreview contains the data for a bundled URL preview as specified in MSC4095
@@ -193,6 +195,32 @@ type BeeperLinkPreview struct {
 	MatchedURL      string             `json:"matched_url,omitempty"`
 	ImageEncryption *EncryptedFileInfo `json:"beeper:image:encryption,omitzero"`
 	ImageBlurhash   string             `json:"matrix:image:blurhash,omitempty"`
+}
+
+func (blp *BeeperLinkPreview) ToStable() *BundledLinkPreview {
+	return &BundledLinkPreview{
+		LinkPreview:     blp.LinkPreview,
+		MatchedURL:      blp.MatchedURL,
+		ImageEncryption: blp.ImageEncryption,
+		ImageBlurhash:   blp.ImageBlurhash,
+	}
+}
+
+type BundledLinkPreview struct {
+	LinkPreview
+
+	MatchedURL      string             `json:"matrix:matched_url,omitempty"`
+	ImageEncryption *EncryptedFileInfo `json:"matrix:image:encryption,omitzero"`
+	ImageBlurhash   string             `json:"matrix:image:blurhash,omitempty"`
+}
+
+func (blp *BundledLinkPreview) ToUnstable() *BeeperLinkPreview {
+	return &BeeperLinkPreview{
+		LinkPreview:     blp.LinkPreview,
+		MatchedURL:      blp.MatchedURL,
+		ImageEncryption: blp.ImageEncryption,
+		ImageBlurhash:   blp.ImageBlurhash,
+	}
 }
 
 type BeeperProfileExtra struct {

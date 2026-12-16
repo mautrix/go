@@ -22,6 +22,7 @@ type EventMeta struct {
 	LogContext        func(c zerolog.Context) zerolog.Context
 	PortalKey         networkid.PortalKey
 	UncertainReceiver bool
+	OnlyExisting      bool
 	Sender            bridgev2.EventSender
 	CreatePortal      bool
 	Timestamp         time.Time
@@ -38,6 +39,7 @@ type EventMeta struct {
 var (
 	_ bridgev2.RemoteEvent                                   = (*EventMeta)(nil)
 	_ bridgev2.RemoteEventWithUncertainPortalReceiver        = (*EventMeta)(nil)
+	_ bridgev2.RemoteEventForExistingPortalsOnly             = (*EventMeta)(nil)
 	_ bridgev2.RemoteEventWithUncertainPortalReceiverFetcher = (*EventMeta)(nil)
 	_ bridgev2.RemoteEventThatMayCreatePortal                = (*EventMeta)(nil)
 	_ bridgev2.RemoteEventWithTimestamp                      = (*EventMeta)(nil)
@@ -60,6 +62,10 @@ func (evt *EventMeta) GetPortalKey() networkid.PortalKey {
 
 func (evt *EventMeta) PortalReceiverIsUncertain() bool {
 	return evt.UncertainReceiver
+}
+
+func (evt *EventMeta) OnlyExistingPortals() bool {
+	return evt.OnlyExisting || evt.Type == bridgev2.RemoteEventChatDelete
 }
 
 func (evt *EventMeta) FetchCertainPortalKey(ctx context.Context) networkid.PortalKey {

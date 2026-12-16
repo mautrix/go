@@ -28,9 +28,10 @@ import (
 // back from a cancellable login step. It does not mean that the whole login
 // process was cancelled.
 var ErrLoginStepCancelled = RespError{
-	ErrCode:    "FI.MAU.LOGIN_STEP_CANCELLED",
-	Err:        "Login step was cancelled",
-	StatusCode: http.StatusConflict,
+	ErrCode:        "FI.MAU.LOGIN_STEP_CANCELLED",
+	Err:            "Login step was cancelled",
+	StatusCode:     http.StatusConflict,
+	LoginErrorKind: mautrix.LoginErrorKindAbandoned,
 }
 
 var ErrLoginCancelled = RespError{

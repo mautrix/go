@@ -50,6 +50,7 @@ var (
 	errMissingAuthHeader       = MUnauthorized.WithMessage("Missing Authorization header")
 	errInvalidAuthHeader       = MUnauthorized.WithMessage("Authorization header does not start with X-Matrix")
 	errMalformedAuthHeader     = MUnauthorized.WithMessage("X-Matrix value is missing required components")
+	errInvalidOrigin           = MUnauthorized.WithMessage("Invalid origin in X-Matrix header")
 	errInvalidDestination      = MUnauthorized.WithMessage("Invalid destination in X-Matrix header")
 	errFailedToQueryKeys       = MUnauthorized.WithMessage("Failed to query server keys")
 	errMismatchingServerName   = MUnauthorized.WithMessage("Server name in X-Matrix header does not match server name in key query response")
@@ -186,6 +187,9 @@ func (sa *ServerAuth) Authenticate(r *http.Request) (*http.Request, *mautrix.Res
 	if parsed.Origin == "" || parsed.KeyID == "" || parsed.Signature == "" {
 		log.Trace().Str("auth_header", auth).Msg("Malformed X-Matrix header")
 		return nil, &errMalformedAuthHeader
+	} else if !id.ValidateServerName(parsed.Origin) {
+		log.Trace().Str("origin", parsed.Origin).Msg("Invalid origin server name in X-Matrix header")
+		return nil, &errInvalidOrigin
 	}
 	destination := sa.GetDestination(parsed)
 	if destination == "" || (parsed.Destination != "" && parsed.Destination != destination) {

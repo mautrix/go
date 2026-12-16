@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -37,7 +38,7 @@ import (
 
 // ASIntent implements the bridge ghost API interface using a real Matrix homeserver as the backend.
 type ASIntent struct {
-	mx        weak.Pointer[appservice.IntentAPI]
+	mx        atomic.Pointer[weak.Pointer[appservice.IntentAPI]]
 	getIntent func(userID id.UserID) *appservice.IntentAPI
 	Connector *Connector
 	UserID    id.UserID
@@ -47,12 +48,14 @@ type ASIntent struct {
 }
 
 func (br *Connector) newASIntent(userID id.UserID, getIntent func(id.UserID) *appservice.IntentAPI) *ASIntent {
-	return &ASIntent{
-		mx:        weak.Make(getIntent(userID)),
+	as := &ASIntent{
 		getIntent: getIntent,
 		Connector: br,
 		UserID:    userID,
 	}
+	mx := weak.Make(getIntent(userID))
+	as.mx.Store(&mx)
+	return as
 }
 
 var _ bridgev2.MatrixAPI = (*ASIntent)(nil)
@@ -60,10 +63,11 @@ var _ bridgev2.MarkAsDMMatrixAPI = (*ASIntent)(nil)
 var _ bridgev2.MarkAsDoneMatrixAPI = (*ASIntent)(nil)
 
 func (as *ASIntent) Matrix() *appservice.IntentAPI {
-	api := as.mx.Value()
+	api := as.mx.Load().Value()
 	if api == nil {
 		api = as.getIntent(as.UserID)
-		as.mx = weak.Make(api)
+		mx := weak.Make(api)
+		as.mx.Store(&mx)
 	}
 	api.Touch()
 	return api
@@ -188,9 +192,9 @@ func (as *ASIntent) MarkThreadRead(ctx context.Context, roomID id.RoomID, eventI
 	} else {
 		err = as.Matrix().SetReadMarkers(ctx, roomID, &req)
 		if err == nil && as.Matrix().IsCustomPuppet && as.Connector.Config.Homeserver.Software != bridgeconfig.SoftwareHungry {
-			err = as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, &event.MarkedUnreadEventContent{
+			err = as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, as.Matrix().AddDoublePuppetValue(&event.MarkedUnreadEventContent{
 				Unread: false,
-			})
+			}))
 		}
 	}
 	return
@@ -205,9 +209,9 @@ func (as *ASIntent) MarkUnread(ctx context.Context, roomID id.RoomID, unread boo
 			MarkedUnread: new(unread),
 		})
 	} else {
-		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, &event.MarkedUnreadEventContent{
+		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataMarkedUnread.Type, as.Matrix().AddDoublePuppetValue(&event.MarkedUnreadEventContent{
 			Unread: unread,
-		})
+		}))
 	}
 }
 
@@ -276,14 +280,11 @@ func (as *ASIntent) DownloadMediaToFile(ctx context.Context, uri id.ContentURISt
 	if err != nil {
 		return err
 	}
-	tempFile, err := os.CreateTemp("", "mautrix-download-*")
+	tempFile, cleanupTemp, err := as.Connector.CreateTemp("mautrix-download")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
-	defer func() {
-		_ = tempFile.Close()
-		_ = os.Remove(tempFile.Name())
-	}()
+	defer cleanupTemp()
 	resp, err := as.Matrix().Download(ctx, parsedURI)
 	if err != nil {
 		return fmt.Errorf("failed to send download request: %w", err)
@@ -347,6 +348,9 @@ func (as *ASIntent) UploadMedia(ctx context.Context, roomID id.RoomID, data []by
 		ContentType:  mimeType,
 		FileName:     fileName,
 	})
+	if err != nil {
+		file = nil
+	}
 	return
 }
 
@@ -372,19 +376,16 @@ func (as *ASIntent) UploadMediaStream(
 		return as.UploadMedia(ctx, roomID, buf.Bytes(), res.FileName, res.MimeType)
 	}
 	var tempFile *os.File
-	tempFile, err = os.CreateTemp("", "mautrix-upload-*")
+	var cleanupTemp, cleanupRepl func()
+	tempFile, cleanupTemp, err = as.Connector.CreateTemp("mautrix-upload")
 	if err != nil {
 		err = fmt.Errorf("failed to create temp file: %w", err)
 		return
 	}
-	removeAndClose := func(f *os.File) {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
-	}
 	startedAsyncUpload := false
 	defer func() {
 		if !startedAsyncUpload {
-			removeAndClose(tempFile)
+			cleanupTemp()
 		}
 	}()
 	if size > 0 {
@@ -418,9 +419,13 @@ func (as *ASIntent) UploadMediaStream(
 			err = fmt.Errorf("failed to open replacement file: %w", err)
 			return
 		}
+		cleanupRepl = func() {
+			_ = replFile.Close()
+			_ = os.Remove(replFile.Name())
+		}
 		defer func() {
 			if !startedAsyncUpload {
-				removeAndClose(replFile)
+				cleanupRepl()
 			}
 		}()
 	} else {
@@ -462,8 +467,10 @@ func (as *ASIntent) UploadMediaStream(
 	}
 	if as.Connector.Config.Homeserver.AsyncMedia {
 		req.DoneCallback = func() {
-			removeAndClose(replFile)
-			removeAndClose(tempFile)
+			if cleanupRepl != nil {
+				cleanupRepl()
+			}
+			cleanupTemp()
 		}
 		req.AsyncContext = zerolog.Ctx(ctx).WithContext(as.Connector.Bridge.BackgroundCtx)
 		startedAsyncUpload = true
@@ -810,9 +817,9 @@ func (as *ASIntent) MuteRoom(ctx context.Context, roomID id.RoomID, until time.T
 		mutedUntil = until.UnixMilli()
 	}
 	if as.Connector.SpecVersions.Supports(mautrix.BeeperFeatureAccountDataMute) {
-		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataBeeperMute.Type, &event.BeeperMuteEventContent{
+		return as.Matrix().SetRoomAccountData(ctx, roomID, event.AccountDataBeeperMute.Type, as.Matrix().AddDoublePuppetValue(&event.BeeperMuteEventContent{
 			MutedUntil: mutedUntil,
-		})
+		}))
 	}
 	if mutedUntil == 0 {
 		err := as.Matrix().DeletePushRule(ctx, "global", pushrules.RoomRule, string(roomID))

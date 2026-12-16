@@ -109,6 +109,11 @@ func (proc *Processor[MetaType]) Process(ctx context.Context, evt *event.Event) 
 		log.Debug().Msg("Didn't find handler for MSC4391 command")
 		return
 	}
+	if handler.Func == nil {
+		// TODO respond with help page for subcommands?
+		log.Debug().Msg("Called no-op command")
+		return
+	}
 
 	logWith := log.With().
 		Str("command", parsed.Command).

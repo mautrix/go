@@ -68,6 +68,7 @@ var (
 	ErrNoPermissionToInteract  = WrapErrorInStatus(errors.New("you don't have permission to send messages")).WithIsCertain(true).WithSendNotice(false).WithErrorAsMessage()
 	ErrNoPermissionForCommands = WrapErrorInStatus(WrapErrorInStatus(errors.New("you don't have permission to use commands")).WithIsCertain(true).WithSendNotice(false).WithErrorAsMessage())
 	ErrCantRelayStateRequest   = WrapErrorInStatus(errors.New("relayed users can't use beeper state requests")).WithIsCertain(true).WithErrorAsMessage()
+	ErrCantRelayAccountData    = WrapErrorInStatus(errors.New("relayed users can't use room account data")).WithIsCertain(true).WithErrorAsMessage()
 )
 
 func (br *Bridge) QueueMatrixEvent(ctx context.Context, evt *event.Event) EventHandlingResult {
@@ -232,20 +233,23 @@ func (ul *UserLogin) QueueRemoteEvent(evt RemoteEvent) EventHandlingResult {
 }
 
 func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandlingResult {
+	evtType := evt.GetType()
 	log := login.Log
 	if login.deleted.Load() {
-		log.Debug().Stringer("event_type", evt.GetType()).Msg("Dropping remote event from deleted login")
+		log.Debug().Stringer("event_type", evtType).Msg("Dropping remote event from deleted login")
 		return EventHandlingResultIgnored
 	}
 	ctx := log.WithContext(br.BackgroundCtx)
 	maybeUncertain, ok := evt.(RemoteEventWithUncertainPortalReceiver)
 	isUncertain := ok && maybeUncertain.PortalReceiverIsUncertain()
+	maybeOnlyExisting, ok := evt.(RemoteEventForExistingPortalsOnly)
+	onlyForExisting := (ok && maybeOnlyExisting.OnlyExistingPortals()) || (!ok && evtType == RemoteEventChatDelete)
 	key := evt.GetPortalKey()
 	var portal *Portal
 	var err error
-	if isUncertain && !br.Config.SplitPortals {
+	if (isUncertain && !br.Config.SplitPortals) || onlyForExisting {
 		portal, err = br.GetExistingPortalByKey(ctx, key)
-		if err == nil && portal == nil {
+		if err == nil && portal == nil && !onlyForExisting {
 			fetcher, ok := evt.(RemoteEventWithUncertainPortalReceiverFetcher)
 			if ok {
 				newKey := fetcher.FetchCertainPortalKey(ctx)
@@ -263,14 +267,19 @@ func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandl
 			Msg("Failed to get portal to handle remote event")
 		return EventHandlingResultFailed.WithError(fmt.Errorf("failed to get portal: %w", err))
 	} else if portal == nil {
-		log.Warn().
-			Stringer("event_type", evt.GetType()).
+		level := zerolog.WarnLevel
+		if onlyForExisting {
+			level = zerolog.DebugLevel
+		}
+		log.WithLevel(level).
+			Stringer("event_type", evtType).
 			Object("portal_key", key).
 			Bool("uncertain_receiver", isUncertain).
+			Bool("only_for_existing", onlyForExisting).
 			Msg("Portal not found to handle remote event")
 		return EventHandlingResultIgnored
 	}
-	switch evt.GetType() {
+	switch evtType {
 	case RemoteEventUnknown, RemoteEventChatInfoChange, RemoteEventChatDelete:
 	default:
 		login.MarkInPortal(ctx, portal)

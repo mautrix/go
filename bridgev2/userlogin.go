@@ -39,7 +39,8 @@ type UserLogin struct {
 
 	spaceCreateLock sync.Mutex
 	deleteLock      sync.Mutex
-	disconnectOnce  sync.Once
+	disconnectLock  sync.Mutex
+	disconnected    bool
 
 	deleted          atomic.Bool
 	portalCreateLock sync.RWMutex
@@ -418,7 +419,13 @@ func DeleteManyPortals(ctx context.Context, portals []*Portal, errorCallback fun
 	slices.SortFunc(portals, func(a, b *Portal) int {
 		return cmp.Compare(getDepth(b), getDepth(a))
 	})
-	for _, portal := range portals {
+	for i, portal := range portals {
+		if ctx.Err() != nil {
+			zerolog.Ctx(ctx).Warn().Err(ctx.Err()).
+				Int("remaining_portals", len(portals)-i).
+				Msg("Context canceled, stopping portal cleanup")
+			return
+		}
 		err := portal.Delete(ctx)
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).
@@ -579,9 +586,13 @@ func (ul *UserLogin) Disconnect() {
 }
 
 func (ul *UserLogin) DisconnectWithTimeout(timeout time.Duration) {
-	ul.disconnectOnce.Do(func() {
-		ul.disconnectInternal(timeout)
-	})
+	ul.disconnectLock.Lock()
+	defer ul.disconnectLock.Unlock()
+	if ul.disconnected {
+		return
+	}
+	ul.disconnected = true
+	ul.disconnectInternal(timeout)
 }
 
 func (ul *UserLogin) disconnectInternal(timeout time.Duration) {
@@ -620,6 +631,8 @@ func (ul *UserLogin) recreateClient(ctx context.Context) error {
 	} else {
 		zerolog.Ctx(ctx).Debug().Msg("Recreated user login client")
 	}
-	ul.disconnectOnce = sync.Once{}
+	ul.disconnectLock.Lock()
+	ul.disconnected = false
+	ul.disconnectLock.Unlock()
 	return nil
 }
