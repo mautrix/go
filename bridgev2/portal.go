@@ -646,7 +646,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 		if !isStateRequest && res.Error != nil && evt.evt.StateKey != nil {
 			portal.revertRoomMeta(ctx, evt.evt)
 		}
-		if isStateRequest && res.Success && !res.SkipStateEcho {
+		if isStateRequest && res.Success && !res.Ignored && !res.SkipStateEcho {
 			portal.sendRoomMeta(
 				ctx,
 				evt.sender.DoublePuppet(ctx),
@@ -838,7 +838,7 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 			return EventHandlingResultIgnored
 		}
 	}
-	if evt.Type == event.StateTombstone {
+	if evt.Type == event.StateTombstone && !isStateRequest {
 		// Tombstones aren't bridged so they don't need a login
 		return portal.handleMatrixTombstone(ctx, evt)
 	}
@@ -975,6 +975,9 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	case event.BeeperAcceptMessageRequest:
 		return portal.handleMatrixAcceptMessageRequest(ctx, login, origSender, evt)
 	default:
+		if isStateRequest {
+			return EventHandlingResultIgnored.WithMSSError(fmt.Errorf("%w of type %s", ErrRoomMetadataNotSupported, evt.Type))
+		}
 		return EventHandlingResultIgnored
 	}
 }
@@ -2263,7 +2266,7 @@ func (portal *Portal) handleMatrixMembership(
 		sender.inPortalCache.Remove(portal.PortalKey)
 		if !portal.Bridge.Config.BridgeMatrixLeave {
 			log.Debug().Str("prev_membership", string(membershipChangeType.From)).Msg("Dropping leave event")
-			return EventHandlingResultIgnored
+			return EventHandlingResultSuccess
 		}
 	}
 	targetGhost, _ := target.(*Ghost)
