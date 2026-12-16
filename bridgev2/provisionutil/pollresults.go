@@ -30,6 +30,13 @@ func FetchPollResults(ctx context.Context, login *bridgev2.UserLogin, mxid id.Ev
 		return nil, err
 	} else if msg == nil || (msg.Room.Receiver != "" && msg.Room.Receiver != login.ID) {
 		return nil, bridgev2.RespError(mautrix.MNotFound.WithMessage("Message not found"))
+	} else if msg.Room.Receiver == "" {
+		up, err := login.Bridge.DB.UserPortal.Get(ctx, login.UserLogin, msg.Room)
+		if err != nil {
+			return nil, err
+		} else if up == nil {
+			return nil, bridgev2.RespError(mautrix.MNotFound.WithMessage("Message not found"))
+		}
 	}
 	portal, err := login.Bridge.GetExistingPortalByKey(ctx, msg.Room)
 	if err != nil {

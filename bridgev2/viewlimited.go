@@ -38,6 +38,13 @@ func (br *Bridge) ViewLimitedMedia(ctx context.Context, login *UserLogin, mxid i
 	}
 	if msg.Room.Receiver != "" && msg.Room.Receiver != login.ID {
 		return mautrix.MNotFound.WithMessage("Message not found")
+	} else if msg.Room.Receiver == "" {
+		up, err := br.DB.UserPortal.Get(ctx, login.UserLogin, msg.Room)
+		if err != nil {
+			return err
+		} else if up == nil {
+			return mautrix.MNotFound.WithMessage("Message not found")
+		}
 	}
 	portal, err := br.GetExistingPortalByKey(ctx, msg.Room)
 	if err != nil {
