@@ -185,7 +185,7 @@ func fnCreateGroup(ce *Event) {
 		}
 		if parsedUserID, ok := ce.Bridge.Matrix.ParseGhostMXID(userID); ok {
 			params.Participants = append(params.Participants, parsedUserID)
-		} else if !ce.Bridge.Config.SplitPortals && hasNetworkAPIWithUserID {
+		} else if !ce.Bridge.Config.SplitPortals && hasNetworkAPIWithUserID && member.Membership == event.MembershipJoin {
 			if user, err := ce.Bridge.GetExistingUserByMXID(ce.Ctx, userID); err != nil {
 				ce.Log.Err(err).Stringer("user_id", userID).Msg("Failed to get user for room member")
 			} else if user != nil {
