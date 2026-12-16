@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
 	"go.mau.fi/util/exhttp"
+	"go.mau.fi/util/ptr"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
@@ -779,6 +780,7 @@ func (prov *ProvisioningAPI) executeStep(
 		prov.deleteLogin(login, &completedLoginData{userID: login.UserMXID, err: err}, true, err)
 		return
 	}
+	nextStep = ptr.Clone(nextStep)
 	nextStep.TxnID = LoginStepTxnIDPrefix + xid.New().String()
 	login.step.WithNonErroringLock(func(sm *stepManager) {
 		finishStep(sm, nextStep, login)
