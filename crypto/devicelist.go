@@ -221,6 +221,7 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 		req.DeviceKeys[userID] = mautrix.DeviceIDList{}
 	}
 	log.Debug().Array("users", exzerolog.ArrayOfStrs(users)).Msg("Querying keys for users")
+	publishCounter := mach.ownCrossSigningPublishCounter.Load()
 	resp, err := mach.Client.QueryKeys(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query keys: %w", err)
@@ -305,9 +306,9 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 			Msg("Didn't get any keys for user")
 	}
 
-	mach.storeCrossSigningKeys(ctx, resp.MasterKeys, resp.DeviceKeys)
-	mach.storeCrossSigningKeys(ctx, resp.SelfSigningKeys, resp.DeviceKeys)
-	mach.storeCrossSigningKeys(ctx, resp.UserSigningKeys, resp.DeviceKeys)
+	mach.storeCrossSigningKeys(ctx, resp.MasterKeys, resp.DeviceKeys, publishCounter)
+	mach.storeCrossSigningKeys(ctx, resp.SelfSigningKeys, resp.DeviceKeys, publishCounter)
+	mach.storeCrossSigningKeys(ctx, resp.UserSigningKeys, resp.DeviceKeys, publishCounter)
 
 	return data, nil
 }

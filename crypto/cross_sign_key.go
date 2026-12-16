@@ -154,6 +154,7 @@ func (mach *OlmMachine) PublishCrossSigningKeys(ctx context.Context, keys *Cross
 	if err != nil {
 		return err
 	}
+	mach.ownCrossSigningPublishCounter.Add(1)
 
 	if err := mach.CryptoStore.PutSignature(ctx, userID, keys.MasterKey.PublicKey(), userID, mach.account.SigningKey(), masterSig); err != nil {
 		return fmt.Errorf("error storing signature of master key by device signing key in crypto store: %w", err)

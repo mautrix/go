@@ -94,8 +94,9 @@ type OlmMachine struct {
 	CrossSigningKeys    *CrossSigningKeysCache
 	crossSigningPubkeys *CrossSigningPublicKeysCache
 
-	crossSigningPubkeysFetched bool
-	ownDeviceKeysCache         atomic.Pointer[mautrix.DeviceKeys]
+	crossSigningPubkeysFetched    bool
+	ownCrossSigningPublishCounter atomic.Uint64
+	ownDeviceKeysCache            atomic.Pointer[mautrix.DeviceKeys]
 
 	DeleteOutboundKeysOnAck      bool
 	DontStoreOutboundKeys        bool
