@@ -289,17 +289,18 @@ type RespOpenIDUserInfo struct {
 }
 
 func (c *Client) GetOpenIDUserInfo(ctx context.Context, serverName, accessToken string) (resp *RespOpenIDUserInfo, err error) {
+	resp = &RespOpenIDUserInfo{}
 	_, _, err = c.MakeFullRequest(ctx, RequestParams{
 		ServerName:   serverName,
 		Method:       http.MethodGet,
 		Path:         URLPath{"v1", "openid", "userinfo"},
 		Query:        url.Values{"access_token": {accessToken}},
-		ResponseJSON: &resp,
+		ResponseJSON: resp,
 	})
-	if resp != nil && resp.Sub.Homeserver() != serverName {
-		if err == nil {
-			err = fmt.Errorf("user ID %s does not belong to server %s", resp.Sub, serverName)
-		}
+	if err != nil {
+		resp = nil
+	} else if resp.Sub.Homeserver() != serverName {
+		err = fmt.Errorf("user ID %s does not belong to server %s", resp.Sub, serverName)
 		resp = nil
 	}
 	return

@@ -189,6 +189,9 @@ func (as *AppService) handleDeviceLists(ctx context.Context, dl *mautrix.DeviceL
 func (as *AppService) handleEvents(ctx context.Context, evts []*event.Event, defaultTypeClass event.TypeClass) {
 	log := zerolog.Ctx(ctx)
 	for _, evt := range evts {
+		if evt == nil {
+			continue
+		}
 		evt.Mautrix.ReceivedAt = time.Now()
 		if defaultTypeClass != event.UnknownEventType {
 			if defaultTypeClass == event.EphemeralEventType {
