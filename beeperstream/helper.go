@@ -224,6 +224,13 @@ func (h *Helper) handleEvent(ctx context.Context, evt *event.Event) []*event.Eve
 	case event.ToDeviceBeeperStreamSubscribe:
 		h.handleSubscribeEvent(ctx, evt)
 	case event.ToDeviceBeeperStreamUpdate:
+		update := evt.Content.AsBeeperStreamUpdate()
+		h.lock.RLock()
+		sub := h.subscriptions[streamKey{roomID: update.RoomID, eventID: update.EventID}]
+		h.lock.RUnlock()
+		if sub == nil || sub.descriptor.Encryption != nil || evt.Sender != sub.descriptor.UserID {
+			return nil
+		}
 		return expandStreamUpdateEvent(evt)
 	case event.ToDeviceEncrypted:
 		return h.handleEncryptedEvent(ctx, evt)
