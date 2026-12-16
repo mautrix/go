@@ -352,6 +352,13 @@ func (store *SQLStateStore) SetEncryptionEvent(ctx context.Context, roomID id.Ro
 	if roomID == "" {
 		return fmt.Errorf("room ID is empty")
 	}
+	if content == nil || content.Algorithm != id.AlgorithmMegolmV1 {
+		if encrypted, err := store.IsEncrypted(ctx, roomID); err != nil {
+			return err
+		} else if encrypted {
+			return nil
+		}
+	}
 	contentBytes, err := json.Marshal(content)
 	if err != nil {
 		return fmt.Errorf("failed to marshal content JSON: %w", err)

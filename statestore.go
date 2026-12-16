@@ -350,8 +350,12 @@ func (store *MemoryStateStore) GetCreate(ctx context.Context, roomID id.RoomID) 
 
 func (store *MemoryStateStore) SetEncryptionEvent(_ context.Context, roomID id.RoomID, content *event.EncryptionEventContent) error {
 	store.encryptionLock.Lock()
+	defer store.encryptionLock.Unlock()
+	if existing := store.Encryption[roomID]; existing != nil && existing.Algorithm == id.AlgorithmMegolmV1 &&
+		(content == nil || content.Algorithm != id.AlgorithmMegolmV1) {
+		return nil
+	}
 	store.Encryption[roomID] = content
-	store.encryptionLock.Unlock()
 	return nil
 }
 
