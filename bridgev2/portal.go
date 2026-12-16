@@ -4540,6 +4540,14 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			log.Err(err).Msg("Failed to fetch children to delete")
 			return EventHandlingResultFailed.WithError(err)
 		}
+		var hasOtherChildren bool
+		if evt.DeleteOnlyForMe() {
+			children = slices.DeleteFunc(children, func(child *Portal) bool {
+				isOther := child.Receiver != "" && child.Receiver != source.ID
+				hasOtherChildren = hasOtherChildren || isOther
+				return isOther
+			})
+		}
 		log.Debug().
 			Int("portal_count", len(children)).
 			Msg("Deleting child portals before remote chat delete")
@@ -4558,6 +4566,10 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		}
 		wg.Wait()
 		log.Debug().Msg("Finished deleting child portals")
+		if hasOtherChildren {
+			log.Debug().Msg("Not deleting portal with children owned by other logins")
+			return EventHandlingResultSuccess
+		}
 	}
 	err := portal.Delete(ctx)
 	if err != nil {
