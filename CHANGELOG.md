@@ -1,4 +1,4 @@
-## v0.34.0 (unreleased)
+## v0.34.0 (2026-12-16)
 
 * **Breaking change *(all)*** Switched to encoding/json/v2.
   * Compiling with Go 1.26 now requires `GOEXPERIMENT=jsonv2`. Go 1.27+ will
@@ -45,6 +45,8 @@
 * *(bridgev2)* Added shared proxy config that all bridges can use.
   * Actually using the config still depends on the bridge. Trying to use the
     config on unsupported bridges will fail to start.
+* *(bridgev2)* Added support for receiving room account data changes via
+  appservice transactions.
 * *(bridgev2)* Added `/v4` version of all login APIs to support localizable
   messages.
 * *(bridgev2/matrix)* Added capability negotiation for login provisioning API.
@@ -67,6 +69,7 @@
   new tasks are found.
 * *(bridgev2)* Changed portal event queues to be started lazily to reduce the
   number of goroutines that are permanently running.
+* *(bridgev2)* Changed backfill to mass insert messages after sending to Matrix.
 * *(bridgev2)* Switched bridge states to be sent with the appservice HTTP client.
   In practice, this just means that when using an unix socket as the homeserver
   address, `status_endpoint` will go to that socket, ignoring the configured URL.
@@ -85,7 +88,7 @@
   `identifier` field in addition to the original `user`
   (thanks to [@Henry-Hiles] in [#817]).
 * *(format)* Fixed spoilers not working correctly when wrapped in some other
-  formatting (thanks to [@Henry-Hiles] in [#772])
+  formatting (thanks to [@Henry-Hiles] in [#772]).
 * *(pushrules)* Fixed marshaling conditions with an empty `pattern` string.
 * *(federation)* Fixed .well-known fetches not specifying user agent.
 * *(federation)* Fixed media download request errors not being returned properly.
