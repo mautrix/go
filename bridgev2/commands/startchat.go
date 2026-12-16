@@ -80,11 +80,11 @@ func getClientForStartingChat[T bridgev2.NetworkAPI](ce *Event, thing string) (l
 
 func formatResolveIdentifierResult(resp *provisionutil.RespResolveIdentifier) string {
 	if resp.MXID != "" {
-		return fmt.Sprintf("`%s` / [%s](%s)", resp.ID, resp.Name, resp.MXID.URI().MatrixToURL())
+		return fmt.Sprintf("%s / %s", format.SafeMarkdownCode(resp.ID), format.MarkdownMentionWithName(resp.Name, resp.MXID))
 	} else if resp.Name != "" {
-		return fmt.Sprintf("`%s` / %s", resp.ID, resp.Name)
+		return fmt.Sprintf("%s / %s", format.SafeMarkdownCode(resp.ID), format.EscapeMarkdown(resp.Name))
 	} else {
-		return fmt.Sprintf("`%s`", resp.ID)
+		return format.SafeMarkdownCode(resp.ID)
 	}
 }
 
@@ -113,14 +113,11 @@ func fnResolveIdentifier(ce *Event) {
 	}
 	formattedName := formatResolveIdentifierResult(resp)
 	if createChat {
-		name := resp.Portal.Name
-		if name == "" {
-			name = resp.Portal.MXID.String()
-		}
+		portalLink := format.MarkdownMentionRoomID(resp.Portal.Name, resp.Portal.MXID)
 		if !resp.JustCreated {
-			ce.Reply("You already have a direct chat with %s at [%s](%s)", formattedName, name, resp.Portal.MXID.URI().MatrixToURL())
+			ce.Reply("You already have a direct chat with %s at %s", formattedName, portalLink)
 		} else {
-			ce.Reply("Created chat with %s: [%s](%s)", formattedName, name, resp.Portal.MXID.URI().MatrixToURL())
+			ce.Reply("Created chat with %s: %s", formattedName, portalLink)
 		}
 	} else {
 		ce.Reply("Found %s", formattedName)
@@ -234,12 +231,12 @@ func fnCreateGroup(ce *Event) {
 		failedParticipantsStrings := make([]string, len(resp.FailedParticipants))
 		i := 0
 		for participantID, meta := range resp.FailedParticipants {
-			failedParticipantsStrings[i] = fmt.Sprintf("* %s: %s", format.SafeMarkdownCode(participantID), meta.Reason)
+			failedParticipantsStrings[i] = fmt.Sprintf("* %s: %s", format.SafeMarkdownCode(participantID), format.EscapeMarkdown(meta.Reason))
 			i++
 		}
 		postfix += "\n\nFailed to add some participants:\n" + strings.Join(failedParticipantsStrings, "\n")
 	}
-	ce.Reply("Successfully created group `%s`%s", resp.ID, postfix)
+	ce.Reply("Successfully created group %s%s", format.SafeMarkdownCode(resp.ID), postfix)
 }
 
 var CommandCreatePortal = &FullHandler{
@@ -317,7 +314,7 @@ func fnCreatePortal(ce *Event) {
 	if portal.MXID != "" {
 		// TODO allow showing room ID if the user is already in the room, even if they don't have admin permissions
 		if ce.User.Permissions.Admin {
-			ce.Reply("That chat already has a Matrix room at [%s](%s)", portal.Name, portal.MXID.URI().MatrixToURL())
+			ce.Reply("That chat already has a Matrix room at %s", format.MarkdownMentionRoomID(portal.Name, portal.MXID))
 		} else {
 			ce.Reply("That chat already has a Matrix room")
 		}
@@ -330,7 +327,7 @@ func fnCreatePortal(ce *Event) {
 		ce.Log.Err(err).Msg("Failed to create portal room")
 		ce.Reply("Failed to create portal room: %v", err)
 	} else {
-		ce.Reply("Successfully created portal room [%s](%s)", portal.Name, portal.MXID.URI().MatrixToURL())
+		ce.Reply("Successfully created portal room %s", format.MarkdownMentionRoomID(portal.Name, portal.MXID))
 	}
 }
 
@@ -365,11 +362,7 @@ func fnSearch(ce *Event) {
 		formattedName := formatResolveIdentifierResult(res)
 		resultsString[i] = fmt.Sprintf("* %s", formattedName)
 		if res.Portal != nil && res.Portal.MXID != "" {
-			portalName := res.Portal.Name
-			if portalName == "" {
-				portalName = res.Portal.MXID.String()
-			}
-			resultsString[i] = fmt.Sprintf("%s - DM portal: [%s](%s)", resultsString[i], portalName, res.Portal.MXID.URI().MatrixToURL())
+			resultsString[i] = fmt.Sprintf("%s - DM portal: %s", resultsString[i], format.MarkdownMentionRoomID(res.Portal.Name, res.Portal.MXID))
 		}
 	}
 	ce.Reply("Search results:\n\n%s", strings.Join(resultsString, "\n"))

@@ -108,7 +108,7 @@ func fnBridge(ce *Event) {
 			ce.Reply("That chat is already bridged to another room, and you don't have the permission to delete it.")
 			return
 		} else if !allowOverwrite {
-			ce.Reply("That chat is already bridged to [%s](%s). Use `--overwrite` to delete the existing room.", portal.Name, portal.MXID.URI().MatrixToURL())
+			ce.Reply("That chat is already bridged to %s. Use `--overwrite` to delete the existing room.", format.MarkdownMentionRoomID(portal.Name, portal.MXID))
 			return
 		}
 	}

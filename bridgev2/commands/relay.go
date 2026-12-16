@@ -12,6 +12,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/format"
 	"maunium.net/go/mautrix/id"
 )
 
@@ -112,11 +113,10 @@ func fnSetRelay(ce *Event) {
 		ce.Reply("Failed to save relay settings")
 	} else {
 		ce.Reply(
-			"Messages sent by users who haven't logged in will now be relayed through %s ([%s](%s)'s login)",
-			relay.RemoteName,
-			relay.UserMXID,
+			"Messages sent by users who haven't logged in will now be relayed through %s (%s's login)",
+			format.EscapeMarkdown(relay.RemoteName),
 			// TODO this will need to stop linkifying if we ever allow UserLogins that aren't bound to a real user.
-			relay.UserMXID.URI().MatrixToURL(),
+			format.MarkdownMention(relay.UserMXID),
 		)
 	}
 }
