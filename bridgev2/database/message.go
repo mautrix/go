@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -91,15 +92,15 @@ const (
 		SELECT COUNT(*) FROM message WHERE bridge_id=$1 AND room_id=$2 AND room_receiver=$3
 	`
 
-	insertMessageQuery = `
+	insertMessageBaseQuery = `
 		INSERT INTO message (
 			bridge_id, id, part_id, mxid, room_id, room_receiver, sender_id, sender_mxid,
 			timestamp, edit_count, double_puppeted, thread_root_id, reply_to_id, reply_to_part_id,
 			send_txn_id, metadata
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-		RETURNING rowid
 	`
+	insertMessageQuery = insertMessageBaseQuery + `RETURNING rowid`
 	updateMessageQuery = `
 		UPDATE message SET id=$2, part_id=$3, mxid=$4, room_id=$5, room_receiver=$6, sender_id=$7, sender_mxid=$8,
 		                   timestamp=$9, edit_count=$10, double_puppeted=$11, thread_root_id=$12, reply_to_id=$13,
@@ -210,9 +211,39 @@ func (mq *MessageQuery) IterPortalMessages(ctx context.Context, portal networkid
 	return mq.QueryManyIter(ctx, getAllMessagesInPortalOldestFirst, mq.BridgeID, portal.ID, portal.Receiver)
 }
 
+var messageMassInsertBuilder = dbutil.NewMassInsertBuilder[*Message, [3]any](
+	insertMessageBaseQuery,
+	"($1, $%d, $%d, $%d, $2, $3, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
+)
+
+const messageMassInsertBatchSize = 500
+
 func (mq *MessageQuery) Insert(ctx context.Context, msg *Message) error {
 	ensureBridgeIDMatches(&msg.BridgeID, mq.BridgeID)
 	return mq.GetDB().QueryRow(ctx, insertMessageQuery, msg.ensureHasMetadata(mq.MetaType).sqlVariables()...).Scan(&msg.RowID)
+}
+
+func (mq *MessageQuery) MassInsert(ctx context.Context, portal networkid.PortalKey, msgs []*Message) error {
+	if len(msgs) == 0 {
+		return nil
+	} else if len(msgs) == 1 {
+		ensurePortalKeyMatches(&msgs[0].Room, portal)
+		return mq.Insert(ctx, msgs[0])
+	}
+	return mq.GetDB().DoTxn(ctx, nil, func(ctx context.Context) error {
+		for chunk := range slices.Chunk(msgs, messageMassInsertBatchSize) {
+			for _, msg := range chunk {
+				ensureBridgeIDMatches(&msg.BridgeID, mq.BridgeID)
+				ensurePortalKeyMatches(&msg.Room, portal)
+				msg.ensureHasMetadata(mq.MetaType)
+			}
+			query, params := messageMassInsertBuilder.Build([3]any{mq.BridgeID, portal.ID, portal.Receiver}, chunk)
+			if err := mq.Exec(ctx, query, params...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (mq *MessageQuery) Update(ctx context.Context, msg *Message) error {
@@ -344,6 +375,15 @@ func (m *Message) ensureHasMetadata(metaType MetaTypeCreator) *Message {
 		m.Metadata = metaType()
 	}
 	return m
+}
+
+func (m *Message) GetMassInsertValues() [13]any {
+	return [13]any{
+		m.ID, m.PartID, m.MXID, m.SenderID, m.SenderMXID,
+		m.Timestamp.UnixNano(), m.EditCount, m.IsDoublePuppeted, dbutil.StrPtr(m.ThreadRoot),
+		dbutil.StrPtr(m.ReplyTo.MessageID), m.ReplyTo.PartID, dbutil.StrPtr(m.SendTxnID),
+		dbutil.JSON{Data: m.Metadata},
+	}
 }
 
 func (m *Message) sqlVariables() []any {

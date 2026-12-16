@@ -871,6 +871,8 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	if login == nil {
 		if isStateRequest {
 			return EventHandlingResultFailed.WithMSSError(ErrCantRelayStateRequest)
+		} else if evt.Type.IsAccountData() {
+			return EventHandlingResultFailed.WithMSSError(ErrCantRelayAccountData)
 		}
 		login = portal.Relay
 		origSender = &OrigSender{
@@ -3855,7 +3857,7 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 			}
 		}
 		portal.sendConvertedReaction(
-			ctx, new.Sender.Sender, intent, targetMessage, new.EmojiID, new.Emoji,
+			ctx, source, new.Sender.Sender, intent, targetMessage, new.EmojiID, new.Emoji,
 			new.Timestamp, new.DBMetadata, new.ExtraContent,
 			func(z *zerolog.Event) *zerolog.Event {
 				return z.
@@ -4012,11 +4014,11 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 			}
 		}
 	}
-	return portal.sendConvertedReaction(ctx, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, dbMetadata, extra, nil)
+	return portal.sendConvertedReaction(ctx, source, evt.GetSender().Sender, intent, targetMessage, emojiID, emoji, ts, dbMetadata, extra, nil)
 }
 
 func (portal *Portal) sendConvertedReaction(
-	ctx context.Context, senderID networkid.UserID, intent MatrixAPI, targetMessage *database.Message,
+	ctx context.Context, source *UserLogin, senderID networkid.UserID, intent MatrixAPI, targetMessage *database.Message,
 	emojiID networkid.EmojiID, emoji string, ts time.Time, dbMetadata any, extraContent map[string]any,
 	logContext func(*zerolog.Event) *zerolog.Event,
 ) EventHandlingResult {
@@ -4039,7 +4041,7 @@ func (portal *Portal) sendConvertedReaction(
 	if emojiID == "" {
 		dbReaction.Emoji = emoji
 	}
-	resp, err := intent.SendMessage(ctx, portal.MXID, event.EventReaction, &event.Content{
+	resp, err := portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventReaction, &event.Content{
 		Parsed: &event.ReactionEventContent{
 			RelatesTo: event.RelatesTo{
 				Type:    event.RelAnnotation,
@@ -5279,13 +5281,13 @@ func (portal *Portal) syncParticipants(
 		if member.PowerLevel != nil {
 			powerChanged = currentPower.EnsureUserLevelAs(portal.Bridge.Bot.GetMXID(), extraUserID, *member.PowerLevel) || powerChanged
 		}
-		currentMember, ok := currentMembers[extraUserID]
+		currentMember := currentMembers[extraUserID]
 		delete(currentMembers, extraUserID)
-		if ok && currentMember.Membership == member.Membership {
-			return false
-		}
 		if currentMember == nil {
 			currentMember = &event.MemberEventContent{Membership: event.MembershipLeave}
+		}
+		if currentMember.Membership == member.Membership {
+			return false
 		}
 		if member.PrevMembership != "" && member.PrevMembership != currentMember.Membership {
 			log.Trace().

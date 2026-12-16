@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const Version = "v0.33.0"
+const Version = "v0.34.0"
 
 var GoModVersion = ""
 var Commit = ""
