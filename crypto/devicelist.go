@@ -148,6 +148,9 @@ func (mach *OlmMachine) storeDeviceSelfSignatures(ctx context.Context, userID id
 	log := zerolog.Ctx(ctx)
 	deviceKeys := resp.DeviceKeys[userID][deviceID]
 	for signerUserID, signerKeys := range deviceKeys.Signatures {
+		if signerUserID != userID {
+			continue
+		}
 		for signerKey, signature := range signerKeys {
 			// verify and save self-signing key signature for each device
 			if selfSignKeys, ok := resp.SelfSigningKeys[signerUserID]; ok {
@@ -185,6 +188,9 @@ func (mach *OlmMachine) storeDeviceSelfSignatures(ctx context.Context, userID id
 				}
 			}
 			// save signature of device made by its own device signing key
+			if signerKey != id.NewKeyID(id.KeyAlgorithmEd25519, deviceID.String()) {
+				continue
+			}
 			if signKey, ok := deviceKeys.Keys[id.DeviceKeyID(signerKey)]; ok {
 				err := mach.CryptoStore.PutSignature(ctx, userID, id.Ed25519(signKey), signerUserID, id.Ed25519(signKey), signature)
 				if err != nil {
@@ -257,7 +263,9 @@ func (mach *OlmMachine) FetchKeys(ctx context.Context, users []id.UserID, includ
 			}
 			if newDevice != nil {
 				newDevices[deviceID] = newDevice
-				mach.storeDeviceSelfSignatures(ctx, userID, deviceID, resp)
+				if err == nil {
+					mach.storeDeviceSelfSignatures(ctx, userID, deviceID, resp)
+				}
 				if !existed {
 					// New device, always mark as changed so megolm keys are reset even if
 					// the total count stays the same (e.g. one device added and one removed).
