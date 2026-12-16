@@ -171,7 +171,7 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 			return nil, fmt.Errorf("failed to load parent portal (%s): %w", portal.ParentKey, err)
 		}
 	}
-	if portal.RelayLoginID != "" {
+	if portal.RelayLoginID != "" && br.Config.Relay.Enabled {
 		portal.Relay, err = br.unlockedGetExistingUserLoginByID(ctx, portal.RelayLoginID)
 		if err != nil {
 			delete(br.portalsByKey, portal.PortalKey)
