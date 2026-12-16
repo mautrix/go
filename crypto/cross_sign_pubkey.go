@@ -27,7 +27,9 @@ func (mach *OlmMachine) GetOwnCrossSigningVerificationStatus(ctx context.Context
 		return
 	}
 	// If we have the private keys, it means we trust the public keys too
-	if mach.CrossSigningKeys != nil && *mach.CrossSigningKeys.PublicKeys() == *pubkeys {
+	if csKeys := mach.GetCrossSigningKeys(); csKeys != nil &&
+		csKeys.MasterKey != nil && csKeys.SelfSigningKey != nil && csKeys.UserSigningKey != nil &&
+		*csKeys.PublicKeys() == *pubkeys {
 		return true, true, true, nil
 	}
 	masterKeyVerified, err = mach.CryptoStore.IsKeySignedBy(
@@ -70,34 +72,93 @@ func (mach *OlmMachine) GetOwnVerificationStatus(ctx context.Context) (hasKeys, 
 }
 
 func (mach *OlmMachine) GetOwnCrossSigningPublicKeys(ctx context.Context) (*CrossSigningPublicKeysCache, error) {
+	for range 2 {
+		mach.crossSigningLock.Lock()
+		if mach.crossSigningPubkeys != nil {
+			pubkeys := mach.crossSigningPubkeys
+			mach.crossSigningLock.Unlock()
+			return pubkeys, nil
+		}
+		if mach.CrossSigningKeys != nil {
+			mach.crossSigningPubkeys = mach.CrossSigningKeys.PublicKeys()
+			pubkeys := mach.crossSigningPubkeys
+			mach.crossSigningLock.Unlock()
+			return pubkeys, nil
+		}
+		if mach.crossSigningPubkeysFetched {
+			mach.crossSigningLock.Unlock()
+			return nil, nil
+		}
+		startGen := mach.ownCrossSigningCacheGen
+		mach.crossSigningLock.Unlock()
+
+		cspk, err := mach.getCrossSigningPublicKeysFromDB(ctx, mach.Client.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if cspk == nil || mach.hasSupersededOwnPubkeys(cspk) {
+			cspk, err = mach.queryCrossSigningPublicKeys(ctx, mach.Client.UserID)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		mach.crossSigningLock.Lock()
+		if mach.crossSigningPubkeys != nil {
+			pubkeys := mach.crossSigningPubkeys
+			mach.crossSigningLock.Unlock()
+			return pubkeys, nil
+		}
+		if mach.CrossSigningKeys != nil {
+			mach.crossSigningPubkeys = mach.CrossSigningKeys.PublicKeys()
+			pubkeys := mach.crossSigningPubkeys
+			mach.crossSigningLock.Unlock()
+			return pubkeys, nil
+		}
+		if mach.ownCrossSigningCacheGen != startGen {
+			mach.crossSigningLock.Unlock()
+			continue
+		}
+		if cspk != nil && (mach.isSupersededOwnKeyLocked(cspk.MasterKey) ||
+			mach.isSupersededOwnKeyLocked(cspk.SelfSigningKey) ||
+			mach.isSupersededOwnKeyLocked(cspk.UserSigningKey)) {
+			mach.crossSigningLock.Unlock()
+			return nil, nil
+		}
+		mach.crossSigningPubkeys = cspk
+		mach.crossSigningPubkeysFetched = true
+		mach.crossSigningLock.Unlock()
+		return cspk, nil
+	}
+	mach.crossSigningLock.Lock()
 	if mach.crossSigningPubkeys != nil {
-		return mach.crossSigningPubkeys, nil
+		pubkeys := mach.crossSigningPubkeys
+		mach.crossSigningLock.Unlock()
+		return pubkeys, nil
 	}
 	if mach.CrossSigningKeys != nil {
 		mach.crossSigningPubkeys = mach.CrossSigningKeys.PublicKeys()
-		return mach.crossSigningPubkeys, nil
+		pubkeys := mach.crossSigningPubkeys
+		mach.crossSigningLock.Unlock()
+		return pubkeys, nil
 	}
-	if mach.crossSigningPubkeysFetched {
-		return nil, nil
-	}
-	cspk, err := mach.GetCrossSigningPublicKeys(ctx, mach.Client.UserID)
-	if err != nil {
+	mach.crossSigningLock.Unlock()
+	cspk, err := mach.getCrossSigningPublicKeysFromDB(ctx, mach.Client.UserID)
+	if err != nil || mach.hasSupersededOwnPubkeys(cspk) {
 		return nil, err
 	}
-	mach.crossSigningPubkeys = cspk
-	mach.crossSigningPubkeysFetched = true
-	return mach.crossSigningPubkeys, nil
+	return cspk, nil
 }
 
-func (mach *OlmMachine) GetCrossSigningPublicKeys(ctx context.Context, userID id.UserID) (*CrossSigningPublicKeysCache, error) {
+func (mach *OlmMachine) getCrossSigningPublicKeysFromDB(ctx context.Context, userID id.UserID) (*CrossSigningPublicKeysCache, error) {
 	dbKeys, err := mach.CryptoStore.GetCrossSigningKeys(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get keys from database: %w", err)
 	}
 	if len(dbKeys) > 0 {
 		masterKey, ok := dbKeys[id.XSUsageMaster]
-		if ok {
-			selfSigning := dbKeys[id.XSUsageSelfSigning]
+		selfSigning := dbKeys[id.XSUsageSelfSigning]
+		if ok && masterKey.Key != "" && selfSigning.Key != "" {
 			userSigning := dbKeys[id.XSUsageUserSigning]
 			return &CrossSigningPublicKeysCache{
 				MasterKey:      masterKey.Key,
@@ -106,7 +167,19 @@ func (mach *OlmMachine) GetCrossSigningPublicKeys(ctx context.Context, userID id
 			}, nil
 		}
 	}
+	return nil, nil
+}
 
+func (mach *OlmMachine) GetCrossSigningPublicKeys(ctx context.Context, userID id.UserID) (*CrossSigningPublicKeysCache, error) {
+	if dbPubkeys, err := mach.getCrossSigningPublicKeysFromDB(ctx, userID); err != nil {
+		return nil, err
+	} else if dbPubkeys != nil {
+		return dbPubkeys, nil
+	}
+	return mach.queryCrossSigningPublicKeys(ctx, userID)
+}
+
+func (mach *OlmMachine) queryCrossSigningPublicKeys(ctx context.Context, userID id.UserID) (*CrossSigningPublicKeysCache, error) {
 	keys, err := mach.Client.QueryKeys(ctx, &mautrix.ReqQueryKeys{
 		DeviceKeys: mautrix.DeviceKeysRequest{
 			userID: mautrix.DeviceIDList{},
