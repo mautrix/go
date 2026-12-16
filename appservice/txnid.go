@@ -31,13 +31,12 @@ func (txnIDC *TransactionIDCache) IsProcessed(txnID string) bool {
 
 func (txnIDC *TransactionIDCache) MarkProcessed(txnID string) {
 	txnIDC.lock.Lock()
-	txnIDC.hash[txnID] = struct{}{}
-	if txnIDC.array[txnIDC.arrayPtr] != "" {
-		for i := 0; i < len(txnIDC.array)/8; i++ {
-			delete(txnIDC.hash, txnIDC.array[txnIDC.arrayPtr+i])
-			txnIDC.array[txnIDC.arrayPtr+i] = ""
-		}
+	defer txnIDC.lock.Unlock()
+	if _, exists := txnIDC.hash[txnID]; exists {
+		return
 	}
+	delete(txnIDC.hash, txnIDC.array[txnIDC.arrayPtr])
 	txnIDC.array[txnIDC.arrayPtr] = txnID
-	txnIDC.lock.Unlock()
+	txnIDC.hash[txnID] = struct{}{}
+	txnIDC.arrayPtr = (txnIDC.arrayPtr + 1) % len(txnIDC.array)
 }
