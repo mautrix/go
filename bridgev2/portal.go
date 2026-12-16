@@ -2586,7 +2586,19 @@ func (portal *Portal) UpdateMatrixRoomID(
 	// and unlock it before return if nothing goes wrong.
 	unlockCacheLock := sync.OnceFunc(portal.Bridge.cacheLock.Unlock)
 	defer unlockCacheLock()
-	if existingPortal, alreadyExists := portal.Bridge.portalsByMXID[newRoomID]; alreadyExists && !params.OverwriteOldPortal {
+	existingPortal, alreadyExists := portal.Bridge.portalsByMXID[newRoomID]
+	if !alreadyExists {
+		dbPortal, err := portal.Bridge.DB.Portal.GetByMXID(ctx, newRoomID)
+		if err != nil {
+			return fmt.Errorf("failed to check if replacement room is a portal: %w", err)
+		}
+		existingPortal, err = portal.Bridge.loadPortalWithCacheCheck(ctx, dbPortal)
+		if err != nil {
+			return fmt.Errorf("failed to load existing portal for replacement room: %w", err)
+		}
+		alreadyExists = existingPortal != nil
+	}
+	if alreadyExists && !params.OverwriteOldPortal {
 		log.Warn().Msg("Replacement room is already a portal, ignoring")
 		return ErrTargetRoomIsPortal
 	} else if alreadyExists {
