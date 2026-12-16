@@ -137,6 +137,9 @@ func (mach *OlmMachine) ImportKeys(ctx context.Context, passphrase string, data 
 
 	count := 0
 	for _, session := range sessions {
+		if session == nil {
+			continue
+		}
 		log := mach.Log.With().
 			Str("room_id", session.RoomID.String()).
 			Str("session_id", session.SessionID.String()).

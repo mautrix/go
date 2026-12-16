@@ -143,9 +143,15 @@ func (mach *OlmMachine) ImportRoomKeyFromBundle(
 
 func (mach *OlmMachine) ImportRoomKeyBundle(ctx context.Context, evt *DecryptedOlmEvent, bundle *RoomKeyBundle) {
 	for _, withheld := range bundle.Withheld {
+		if withheld == nil {
+			continue
+		}
 		mach.HandleRoomKeyWithheld(ctx, withheld)
 	}
 	for _, sess := range bundle.RoomKeys {
+		if sess == nil {
+			continue
+		}
 		_, err := mach.ImportRoomKeyFromBundle(ctx, evt, sess)
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Stringer("session_id", sess.SessionID).
