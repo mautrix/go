@@ -517,6 +517,10 @@ func (c *Client) MakeFullRequest(ctx context.Context, params RequestParams) (bod
 		c.logRequestDone(req, resp, err, dur, params.ServerName)
 	}()
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = loggableURL(req.URL)
+		}
 		return nil, nil, mautrix.HTTPError{
 			Request:  req,
 			Response: resp,
@@ -588,7 +592,7 @@ func (c *Client) logRequestDone(req *http.Request, resp *http.Response, err erro
 	evt = zerolog.Ctx(req.Context()).WithLevel(logLevel).
 		Str("dest_server_name", serverName).
 		Str("method", req.Method).
-		Str("url", req.URL.String()).
+		Str("url", loggableURL(req.URL)).
 		Dur("duration", duration)
 	if resp != nil {
 		evt.Int("status_code", resp.StatusCode).
@@ -605,6 +609,17 @@ func (c *Client) logRequestDone(req *http.Request, resp *http.Response, err erro
 	} else {
 		evt.Msg("Request completed")
 	}
+}
+
+func loggableURL(u *url.URL) string {
+	q := u.Query()
+	if !q.Has("access_token") {
+		return u.String()
+	}
+	q.Set("access_token", "REDACTED")
+	redacted := *u
+	redacted.RawQuery = q.Encode()
+	return redacted.String()
 }
 
 var ErrNotConfiguredForAuth = errors.New("client not configured for authentication")
