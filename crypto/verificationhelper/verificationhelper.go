@@ -611,7 +611,10 @@ func (vh *VerificationHelper) onVerificationRequest(ctx context.Context, evt *ev
 		return
 	}
 
-	if verificationRequest.FromDevice == vh.client.DeviceID {
+	if verificationRequest.FromDevice == "" {
+		log.Warn().Msg("Ignoring verification request without a from_device")
+		return
+	} else if verificationRequest.FromDevice == vh.client.DeviceID {
 		log.Warn().Msg("Ignoring verification request from our own device. Why did it even get sent to us?")
 		return
 	}
