@@ -7,6 +7,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -208,6 +209,23 @@ func fnSyncChat(ce *Event) {
 	ce.React("✅️")
 }
 
+func getClientForPortal[T bridgev2.NetworkAPI](ce *Event, thing string) (api T, ok bool) {
+	login, _, err := ce.Portal.FindPreferredLogin(ce.Ctx, ce.User, false)
+	if errors.Is(err, bridgev2.ErrNotLoggedIn) {
+		ce.Reply("You're not logged in to this chat")
+		return
+	} else if err != nil {
+		ce.Log.Err(err).Msg("Failed to find login for portal")
+		ce.Reply("Failed to find login: %v", err)
+		return
+	}
+	api, ok = login.Client.(T)
+	if !ok {
+		ce.Reply("This bridge does not support %s", thing)
+	}
+	return
+}
+
 var CommandMute = &FullHandler{
 	Func:    fnMute,
 	Name:    "mute",
@@ -223,7 +241,10 @@ var CommandMute = &FullHandler{
 }
 
 func fnMute(ce *Event) {
-	_, api, _ := getClientForStartingChat[bridgev2.MuteHandlingNetworkAPI](ce, "muting chats")
+	api, ok := getClientForPortal[bridgev2.MuteHandlingNetworkAPI](ce, "muting chats")
+	if !ok {
+		return
+	}
 	var mutedUntil int64
 	if ce.Command == "mute" {
 		mutedUntil = -1
@@ -263,7 +284,10 @@ var CommandDeleteChat = &FullHandler{
 }
 
 func fnDeleteChat(ce *Event) {
-	_, api, _ := getClientForStartingChat[bridgev2.DeleteChatHandlingNetworkAPI](ce, "deleting chats")
+	api, ok := getClientForPortal[bridgev2.DeleteChatHandlingNetworkAPI](ce, "deleting chats")
+	if !ok {
+		return
+	}
 	err := api.HandleMatrixDeleteChat(ce.Ctx, &bridgev2.MatrixDeleteChat{
 		Event: nil,
 		Content: &event.BeeperChatDeleteEventContent{
@@ -298,7 +322,10 @@ func fnBlockUser(ce *Event) {
 		ce.Reply("This command can only be used in DM portals")
 		return
 	}
-	_, api, _ := getClientForStartingChat[bridgev2.UserBlockingNetworkAPI](ce, "blocking users")
+	api, ok := getClientForPortal[bridgev2.UserBlockingNetworkAPI](ce, "blocking users")
+	if !ok {
+		return
+	}
 	reportSpam := slices.Contains(ce.Args, "--report-spam")
 	doBlock := ce.Command != "unblock-user" && !slices.Contains(ce.Args, "--unblock")
 	err := api.HandleMatrixBlockUser(ce.Ctx, &bridgev2.MatrixBlockUser{
