@@ -49,10 +49,12 @@ var CommandRelogin = &FullHandler{
 	RequiresLoginPermission: true,
 }
 
-func formatFlowsReply(flows []bridgev2.LoginFlow) string {
+func formatFlowsReply(flows []bridgev2.LoginFlow, isRelogin bool) string {
 	var buf strings.Builder
 	for _, flow := range flows {
-		_, _ = fmt.Fprintf(&buf, "* `%s` - %s\n", flow.ID, flow.Description)
+		if !flow.ReloginOnly || isRelogin {
+			_, _ = fmt.Fprintf(&buf, "* `%s` - %s\n", flow.ID, flow.Description)
+		}
 	}
 	return buf.String()
 }
@@ -94,22 +96,22 @@ func fnLogin(ce *Event) {
 		inputFlowID := strings.ToLower(ce.Args[0])
 		ce.Args = ce.Args[1:]
 		for _, flow := range flows {
-			if flow.ID == inputFlowID {
+			if flow.ID == inputFlowID && (!flow.ReloginOnly || reauth != nil) {
 				chosenFlowID = flow.ID
 				break
 			}
 		}
 		if chosenFlowID == "" {
-			ce.Reply("Invalid login flow `%s`. Available options:\n\n%s", inputFlowID, formatFlowsReply(flows))
+			ce.Reply("Invalid login flow `%s`. Available options:\n\n%s", inputFlowID, formatFlowsReply(flows, reauth != nil))
 			return
 		}
 	} else if len(flows) == 1 {
 		chosenFlowID = flows[0].ID
 	} else {
 		if reauth != nil {
-			ce.Reply("Please specify a login flow, e.g. `relogin %s %s`.\n\n%s", reauth.ID, flows[0].ID, formatFlowsReply(flows))
+			ce.Reply("Please specify a login flow, e.g. `relogin %s %s`.\n\n%s", reauth.ID, flows[0].ID, formatFlowsReply(flows, reauth != nil))
 		} else {
-			ce.Reply("Please specify a login flow, e.g. `login %s`.\n\n%s", flows[0].ID, formatFlowsReply(flows))
+			ce.Reply("Please specify a login flow, e.g. `login %s`.\n\n%s", flows[0].ID, formatFlowsReply(flows, reauth != nil))
 		}
 		return
 	}
