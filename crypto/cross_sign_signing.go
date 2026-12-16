@@ -61,7 +61,8 @@ func (mach *OlmMachine) SignUser(ctx context.Context, userID id.UserID, masterKe
 		Str("signature", signature).
 		Msg("Signed master key of user with our user-signing key")
 
-	if err := mach.CryptoStore.PutSignature(ctx, userID, masterKey, mach.Client.UserID, csKeys.UserSigningKey.PublicKey(), signature); err != nil {
+	err = mach.CryptoStore.PutSignature(ctx, userID, masterKey, mach.Client.UserID, csKeys.UserSigningKey.PublicKey(), signature)
+	if err != nil {
 		return fmt.Errorf("error storing signature in crypto store: %w", err)
 	}
 
@@ -112,7 +113,8 @@ func (mach *OlmMachine) SignOwnMasterKey(ctx context.Context) error {
 		return fmt.Errorf("%w: %+v", ErrSignatureUploadFail, resp.Failures)
 	}
 
-	if err := mach.CryptoStore.PutSignature(ctx, userID, masterKey, userID, mach.account.SigningKey(), signature); err != nil {
+	err = mach.CryptoStore.PutSignature(ctx, userID, masterKey, userID, mach.account.SigningKey(), signature)
+	if err != nil {
 		return fmt.Errorf("error storing signature in crypto store: %w", err)
 	}
 
@@ -154,7 +156,8 @@ func (mach *OlmMachine) SignOwnDevice(ctx context.Context, device *id.Device) er
 		Str("signature", signature).
 		Msg("Signed own device key with self-signing key")
 
-	if err := mach.CryptoStore.PutSignature(ctx, device.UserID, device.SigningKey, mach.Client.UserID, csKeys.SelfSigningKey.PublicKey(), signature); err != nil {
+	err = mach.CryptoStore.PutSignature(ctx, device.UserID, device.SigningKey, mach.Client.UserID, csKeys.SelfSigningKey.PublicKey(), signature)
+	if err != nil {
 		return fmt.Errorf("error storing signature in crypto store: %w", err)
 	}
 

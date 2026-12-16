@@ -93,6 +93,7 @@ type OlmMachine struct {
 
 	CrossSigningKeys    *CrossSigningKeysCache
 	crossSigningPubkeys *CrossSigningPublicKeysCache
+	crossSigningLock    sync.Mutex
 
 	crossSigningPubkeysFetched    bool
 	ownCrossSigningPublishCounter atomic.Uint64
@@ -310,11 +311,14 @@ func (mach *OlmMachine) HandleDeviceLists(ctx context.Context, dl *mautrix.Devic
 }
 
 func (mach *OlmMachine) otkCountIsForCrossSigningKey(otkCount *mautrix.OTKCount) bool {
-	if mach.crossSigningPubkeys == nil || otkCount.UserID != mach.Client.UserID {
+	mach.crossSigningLock.Lock()
+	pubkeys := mach.crossSigningPubkeys
+	mach.crossSigningLock.Unlock()
+	if pubkeys == nil || otkCount.UserID != mach.Client.UserID {
 		return false
 	}
 	switch id.Ed25519(otkCount.DeviceID) {
-	case mach.crossSigningPubkeys.MasterKey, mach.crossSigningPubkeys.UserSigningKey, mach.crossSigningPubkeys.SelfSigningKey:
+	case pubkeys.MasterKey, pubkeys.UserSigningKey, pubkeys.SelfSigningKey:
 		return true
 	}
 	return false
