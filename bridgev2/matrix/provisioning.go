@@ -642,6 +642,32 @@ func (prov *ProvisioningAPI) PostCreateGroup(w http.ResponseWriter, r *http.Requ
 	if login == nil {
 		return
 	}
+	if req.RoomID != "" {
+		if portal, err := prov.br.Bridge.GetPortalByMXID(r.Context(), req.RoomID); err != nil {
+			RespondWithError(w, err, "Internal error checking room")
+			return
+		} else if portal != nil {
+			mautrix.MForbidden.WithMessage("Room is already bridged").Write(w)
+			return
+		} else if !login.User.Permissions.Admin {
+			member, err := prov.br.GetMemberInfo(r.Context(), req.RoomID, login.UserMXID)
+			if err != nil {
+				RespondWithError(w, err, "Internal error checking room membership")
+				return
+			} else if member == nil || member.Membership != event.MembershipJoin {
+				mautrix.MForbidden.WithMessage("You're not in that room").Write(w)
+				return
+			}
+			levels, err := prov.br.GetPowerLevels(r.Context(), req.RoomID)
+			if err != nil {
+				RespondWithError(w, err, "Internal error checking room power levels")
+				return
+			} else if levels.GetUserLevel(login.UserMXID) < levels.GetEventLevel(event.StateBridge) {
+				mautrix.MForbidden.WithMessage("You don't have permission to bridge that room").Write(w)
+				return
+			}
+		}
+	}
 	resp, err := provisionutil.CreateGroup(r.Context(), login, &req)
 	if err != nil {
 		RespondWithError(w, err, "Internal error creating group")
