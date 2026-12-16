@@ -102,7 +102,7 @@ func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningK
 			}
 		}
 
-		if ownPrivateKeys := mach.CrossSigningKeys; userID == mach.Client.UserID && ownPrivateKeys != nil {
+		if ownPrivateKeys := mach.GetCrossSigningKeys(); userID == mach.Client.UserID && ownPrivateKeys != nil {
 			ownKeys := ownPrivateKeys.PublicKeys()
 			for _, usage := range userKeys.Usage {
 				var ownKey id.Ed25519
@@ -121,7 +121,7 @@ func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningK
 						Str("usage", string(usage)).
 						Stringer("private_key", ownKey).
 						Msg("Own cross-signing key changed, dropping cached private keys")
-					mach.CrossSigningKeys = nil
+					mach.SetCrossSigningKeys(nil)
 					break
 				}
 			}

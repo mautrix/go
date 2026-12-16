@@ -36,7 +36,7 @@ var (
 
 // SignUser creates a cross-signing signature for a user, stores it and uploads it to the server.
 func (mach *OlmMachine) SignUser(ctx context.Context, userID id.UserID, masterKey id.Ed25519) error {
-	csKeys := mach.CrossSigningKeys
+	csKeys := mach.GetCrossSigningKeys()
 	if userID == mach.Client.UserID {
 		return ErrCantSignOwnMasterKey
 	} else if csKeys == nil || csKeys.UserSigningKey == nil {
@@ -121,7 +121,7 @@ func (mach *OlmMachine) SignOwnMasterKey(ctx context.Context) error {
 
 // SignOwnDevice creates a cross-signing signature for a device belonging to the current user and uploads it to the server.
 func (mach *OlmMachine) SignOwnDevice(ctx context.Context, device *id.Device) error {
-	csKeys := mach.CrossSigningKeys
+	csKeys := mach.GetCrossSigningKeys()
 	if device.UserID != mach.Client.UserID {
 		return ErrCantSignOtherDevice
 	} else if csKeys == nil || csKeys.SelfSigningKey == nil {

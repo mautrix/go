@@ -67,7 +67,7 @@ func TestTrustOwnDevice(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, id.TrustStateUnset, trustState)
 
-	csKeys := m.CrossSigningKeys
+	csKeys := m.GetCrossSigningKeys()
 	m.CryptoStore.PutSignature(context.TODO(), ownDevice.UserID, csKeys.SelfSigningKey.PublicKey(), ownDevice.UserID, csKeys.MasterKey.PublicKey(), "sig1")
 	m.CryptoStore.PutSignature(context.TODO(), ownDevice.UserID, csKeys.UserSigningKey.PublicKey(), ownDevice.UserID, csKeys.MasterKey.PublicKey(), "sig1")
 	m.CryptoStore.PutSignature(context.TODO(), ownDevice.UserID, ownDevice.SigningKey,
@@ -83,7 +83,7 @@ func TestTrustOwnDevice(t *testing.T) {
 	assert.Equal(t, id.TrustStateCrossSignedVerified, trustState)
 
 	// Without cross-signing private keys, we don't know if they're really ours
-	m.CrossSigningKeys = nil
+	m.SetCrossSigningKeys(nil)
 	trustState, err = m.ResolveTrustContext(context.TODO(), ownDevice)
 	assert.NoError(t, err)
 	assert.Equal(t, id.TrustStateCrossSignedTOFU, trustState)
@@ -105,19 +105,20 @@ func TestTrustOtherUser(t *testing.T) {
 	theirMasterKey, _ := olm.NewPKSigning()
 	m.CryptoStore.PutCrossSigningKey(context.TODO(), otherUser, id.XSUsageMaster, theirMasterKey.PublicKey())
 
-	m.CryptoStore.PutSignature(context.TODO(), m.Client.UserID, m.CrossSigningKeys.UserSigningKey.PublicKey(),
-		m.Client.UserID, m.CrossSigningKeys.MasterKey.PublicKey(), "sig1")
+	csKeys := m.GetCrossSigningKeys()
+	m.CryptoStore.PutSignature(context.TODO(), m.Client.UserID, csKeys.UserSigningKey.PublicKey(),
+		m.Client.UserID, csKeys.MasterKey.PublicKey(), "sig1")
 
 	// sign them with self-signing instead of user-signing key
 	m.CryptoStore.PutSignature(context.TODO(), otherUser, theirMasterKey.PublicKey(),
-		m.Client.UserID, m.CrossSigningKeys.SelfSigningKey.PublicKey(), "invalid_sig")
+		m.Client.UserID, csKeys.SelfSigningKey.PublicKey(), "invalid_sig")
 
 	trusted, err = m.IsUserTrusted(context.TODO(), otherUser)
 	require.NoError(t, err, "Error checking if other user is trusted")
 	assert.False(t, trusted, "Other user trusted before their master key has been signed with our user-signing key")
 
 	m.CryptoStore.PutSignature(context.TODO(), otherUser, theirMasterKey.PublicKey(),
-		m.Client.UserID, m.CrossSigningKeys.UserSigningKey.PublicKey(), "sig2")
+		m.Client.UserID, csKeys.UserSigningKey.PublicKey(), "sig2")
 
 	trusted, err = m.IsUserTrusted(context.TODO(), otherUser)
 	require.NoError(t, err, "Error checking if other user is trusted")
@@ -163,7 +164,7 @@ func TestTrustOtherDevice(t *testing.T) {
 	assert.Equal(t, id.TrustStateCrossSignedTOFU, trustState)
 
 	m.CryptoStore.PutSignature(context.TODO(), otherUser, theirMasterKey.PublicKey(),
-		m.Client.UserID, m.CrossSigningKeys.UserSigningKey.PublicKey(), "sig2")
+		m.Client.UserID, m.GetCrossSigningKeys().UserSigningKey.PublicKey(), "sig2")
 	trusted, err = m.IsUserTrusted(context.TODO(), otherUser)
 	require.NoError(t, err, "Error checking if other user is trusted")
 	assert.True(t, trusted, "Other user not trusted while they should be")

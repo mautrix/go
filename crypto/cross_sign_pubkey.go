@@ -27,7 +27,7 @@ func (mach *OlmMachine) GetOwnCrossSigningVerificationStatus(ctx context.Context
 		return
 	}
 	// If we have the private keys, it means we trust the public keys too
-	if ownKeys := mach.CrossSigningKeys; ownKeys != nil && *ownKeys.PublicKeys() == *pubkeys {
+	if ownKeys := mach.GetCrossSigningKeys(); ownKeys != nil && *ownKeys.PublicKeys() == *pubkeys {
 		return true, true, true, nil
 	}
 	masterKeyVerified, err = mach.CryptoStore.IsKeySignedBy(
@@ -73,7 +73,7 @@ func (mach *OlmMachine) GetOwnCrossSigningPublicKeys(ctx context.Context) (*Cros
 	if mach.crossSigningPubkeys != nil {
 		return mach.crossSigningPubkeys, nil
 	}
-	if ownKeys := mach.CrossSigningKeys; ownKeys != nil {
+	if ownKeys := mach.GetCrossSigningKeys(); ownKeys != nil {
 		mach.crossSigningPubkeys = ownKeys.PublicKeys()
 		return mach.crossSigningPubkeys, nil
 	}
