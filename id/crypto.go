@@ -111,17 +111,15 @@ func (ed25519 Ed25519) Bytes() []byte {
 }
 
 func (ed25519 Ed25519) Fingerprint() string {
-	spacedSigningKey := make([]byte, len(ed25519)+(len(ed25519)-1)/4)
-	var ptr = 0
-	for i, chr := range ed25519 {
-		spacedSigningKey[ptr] = byte(chr)
-		ptr++
-		if i%4 == 3 {
-			spacedSigningKey[ptr] = ' '
-			ptr++
+	var spacedSigningKey strings.Builder
+	spacedSigningKey.Grow(len(ed25519) + len(ed25519)/4)
+	for i := 0; i < len(ed25519); i++ {
+		if i > 0 && i%4 == 0 {
+			spacedSigningKey.WriteByte(' ')
 		}
+		spacedSigningKey.WriteByte(ed25519[i])
 	}
-	return string(spacedSigningKey)
+	return spacedSigningKey.String()
 }
 
 // Curve25519 is the base64 representation of an Curve25519 public key
