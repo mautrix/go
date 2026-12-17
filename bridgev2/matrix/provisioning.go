@@ -85,6 +85,7 @@ type ProvisioningAPI struct {
 	prevCompletedLogins      map[string]*completedLoginData
 	completedLoginsRotatedAt time.Time
 	startedAt                time.Time
+	loginsBlocked            bool
 	loginsLock               sync.RWMutex
 
 	matrixAuthCache *exsync.Map[string, matrixAuthCacheEntry]
