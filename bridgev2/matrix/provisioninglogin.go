@@ -132,14 +132,17 @@ type ActiveLogin struct {
 	LastActivity time.Time
 	// OpenRequests is the number of requests for the login process that are currently being handled,
 	// such as a display_and_wait step that is waiting for the user to scan a QR code.
+	// It counts HTTP requests, not step execution: a step keeps running after the client
+	// disconnects, so a login whose client is re-polling may briefly have no open requests.
 	OpenRequests int
 }
 
-// ActiveLogins returns the login processes that haven't finished yet.
+// ActiveLogins returns the provisioning API login processes that haven't finished yet.
+// Logins started with the login bot command are not included.
 //
 // Login processes only exist in memory, so stopping the bridge loses them. To stop the bridge
 // without losing a login that starts concurrently, call SetLoginsBlocked(true) before ActiveLogins:
-// every new login is then either included in the result or rejected with ErrLoginsBlocked.
+// every new provisioning API login is then either included in the result or rejected with ErrLoginsBlocked.
 func (prov *ProvisioningAPI) ActiveLogins() []ActiveLogin {
 	prov.loginsLock.RLock()
 	defer prov.loginsLock.RUnlock()
@@ -161,8 +164,8 @@ func (prov *ProvisioningAPI) ActiveLogins() []ActiveLogin {
 	return active
 }
 
-// SetLoginsBlocked sets whether new login processes are rejected with ErrLoginsBlocked.
-// Login processes that already exist are not affected.
+// SetLoginsBlocked sets whether new provisioning API login processes are rejected with ErrLoginsBlocked.
+// Login processes that already exist and logins started with the login bot command are not affected.
 func (prov *ProvisioningAPI) SetLoginsBlocked(blocked bool) {
 	prov.loginsLock.Lock()
 	prov.loginsBlocked = blocked
