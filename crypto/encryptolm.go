@@ -18,6 +18,10 @@ import (
 )
 
 func (mach *OlmMachine) EncryptToDevices(ctx context.Context, eventType event.Type, req *mautrix.ReqSendToDevice) (*mautrix.ReqSendToDevice, error) {
+	if _, err := mach.GetOwnCrossSigningPublicKeys(ctx); err != nil {
+		return nil, fmt.Errorf("failed to get own cross-signing public keys: %w", err)
+	}
+
 	devicesToCreateSessions := make(map[id.UserID]map[id.DeviceID]*id.Device)
 	for userID, devices := range req.Messages {
 		for deviceID := range devices {

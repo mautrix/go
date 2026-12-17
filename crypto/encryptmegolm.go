@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/tidwall/gjson"
 	"go.mau.fi/util/exgjson"
+	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/exzerolog"
 
 	"maunium.net/go/mautrix"
@@ -396,8 +397,13 @@ func (mach *OlmMachine) addMegolmSessionRecipient(ctx context.Context, device *i
 }
 
 func (mach *OlmMachine) encryptAndSendGroupSession(ctx context.Context, session *OutboundGroupSession, olmSessions map[id.UserID]map[id.DeviceID]deviceSessionWrapper) error {
+	if _, err := mach.GetOwnCrossSigningPublicKeys(ctx); err != nil {
+		return fmt.Errorf("failed to get own cross-signing public keys: %w", err)
+	}
+
 	mach.olmLock.Lock()
-	defer mach.olmLock.Unlock()
+	unlockOlm := exsync.SimpleOnceFunc(mach.olmLock.Unlock)
+	defer unlockOlm()
 	log := zerolog.Ctx(ctx)
 	log.Trace().Msg("Encrypting group session for all found devices")
 	deviceCount := 0
@@ -419,6 +425,8 @@ func (mach *OlmMachine) encryptAndSendGroupSession(ctx context.Context, session 
 		}
 		logUsers.Dict(string(userID), logDevices)
 	}
+
+	unlockOlm()
 
 	log.Debug().
 		Int("device_count", deviceCount).
