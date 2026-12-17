@@ -25,6 +25,7 @@ import (
 	"go.mau.fi/util/exerrors"
 	"go.mau.fi/util/exhttp"
 	"go.mau.fi/util/exstrings"
+	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/l10n"
 	"go.mau.fi/util/requestlog"
@@ -86,8 +87,7 @@ type ProvisioningAPI struct {
 	startedAt                time.Time
 	loginsLock               sync.RWMutex
 
-	matrixAuthCache     map[string]matrixAuthCacheEntry
-	matrixAuthCacheLock sync.Mutex
+	matrixAuthCache *exsync.Map[string, matrixAuthCacheEntry]
 
 	viewingChats     map[networkid.UserLoginID]*viewingChat
 	viewingChatsLock sync.Mutex
@@ -146,7 +146,7 @@ func inputRequestIDMiddleware(header string) exhttp.Middleware {
 }
 
 func (prov *ProvisioningAPI) Init() {
-	prov.matrixAuthCache = make(map[string]matrixAuthCacheEntry)
+	prov.matrixAuthCache = exsync.NewMap[string, matrixAuthCacheEntry]()
 	prov.viewingChats = make(map[networkid.UserLoginID]*viewingChat)
 	prov.logins = make(map[string]*ProvLogin)
 	prov.completedLogins = make(map[string]*completedLoginData)
@@ -240,9 +240,7 @@ func (prov *ProvisioningAPI) Init() {
 }
 
 func (prov *ProvisioningAPI) checkMatrixAuth(ctx context.Context, userID id.UserID, token string) error {
-	prov.matrixAuthCacheLock.Lock()
-	defer prov.matrixAuthCacheLock.Unlock()
-	if cached, ok := prov.matrixAuthCache[token]; ok && cached.Expires.After(time.Now()) && cached.UserID == userID {
+	if cached, ok := prov.matrixAuthCache.Get(token); ok && cached.Expires.After(time.Now()) && cached.UserID == userID {
 		return nil
 	} else if client, err := prov.br.DoublePuppet.newClient(ctx, userID, token); err != nil {
 		return err
@@ -251,10 +249,10 @@ func (prov *ProvisioningAPI) checkMatrixAuth(ctx context.Context, userID id.User
 	} else if whoami.UserID != userID {
 		return fmt.Errorf("mismatching user ID (%q != %q)", whoami.UserID, userID)
 	} else {
-		prov.matrixAuthCache[token] = matrixAuthCacheEntry{
+		prov.matrixAuthCache.Set(token, matrixAuthCacheEntry{
 			Expires: time.Now().Add(5 * time.Minute),
 			UserID:  whoami.UserID,
-		}
+		})
 		return nil
 	}
 }
@@ -262,20 +260,17 @@ func (prov *ProvisioningAPI) checkMatrixAuth(ctx context.Context, userID id.User
 func (prov *ProvisioningAPI) checkFederatedMatrixAuth(ctx context.Context, userID id.UserID, token string) error {
 	homeserver := userID.Homeserver()
 	wrappedToken := fmt.Sprintf("%s:%s", homeserver, token)
-	// TODO smarter locking
-	prov.matrixAuthCacheLock.Lock()
-	defer prov.matrixAuthCacheLock.Unlock()
-	if cached, ok := prov.matrixAuthCache[wrappedToken]; ok && cached.Expires.After(time.Now()) && cached.UserID == userID {
+	if cached, ok := prov.matrixAuthCache.Get(wrappedToken); ok && cached.Expires.After(time.Now()) && cached.UserID == userID {
 		return nil
 	} else if validationResult, err := prov.fedClient.GetOpenIDUserInfo(ctx, homeserver, token); err != nil {
 		return fmt.Errorf("failed to validate OpenID token: %w", err)
 	} else if validationResult.Sub != userID {
 		return fmt.Errorf("mismatching user ID (%q != %q)", validationResult, userID)
 	} else {
-		prov.matrixAuthCache[wrappedToken] = matrixAuthCacheEntry{
+		prov.matrixAuthCache.Set(wrappedToken, matrixAuthCacheEntry{
 			Expires: time.Now().Add(1 * time.Hour),
 			UserID:  userID,
-		}
+		})
 		return nil
 	}
 }
@@ -646,6 +641,32 @@ func (prov *ProvisioningAPI) PostCreateGroup(w http.ResponseWriter, r *http.Requ
 	login := prov.GetLoginForRequest(w, r)
 	if login == nil {
 		return
+	}
+	if req.RoomID != "" {
+		if portal, err := prov.br.Bridge.GetPortalByMXID(r.Context(), req.RoomID); err != nil {
+			RespondWithError(w, err, "Internal error checking room")
+			return
+		} else if portal != nil {
+			mautrix.MForbidden.WithMessage("Room is already bridged").Write(w)
+			return
+		} else if !login.User.Permissions.Admin {
+			member, err := prov.br.GetMemberInfo(r.Context(), req.RoomID, login.UserMXID)
+			if err != nil {
+				RespondWithError(w, err, "Internal error checking room membership")
+				return
+			} else if member == nil || member.Membership != event.MembershipJoin {
+				mautrix.MForbidden.WithMessage("You're not in that room").Write(w)
+				return
+			}
+			levels, err := prov.br.GetPowerLevels(r.Context(), req.RoomID)
+			if err != nil {
+				RespondWithError(w, err, "Internal error checking room power levels")
+				return
+			} else if levels.GetUserLevel(login.UserMXID) < levels.GetEventLevel(event.StateBridge) {
+				mautrix.MForbidden.WithMessage("You don't have permission to bridge that room").Write(w)
+				return
+			}
+		}
 	}
 	resp, err := provisionutil.CreateGroup(r.Context(), login, &req)
 	if err != nil {

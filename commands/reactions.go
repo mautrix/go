@@ -30,7 +30,7 @@ func (proc *Processor[MetaType]) ParseReaction(ctx context.Context, evt *event.E
 	if !ok {
 		return nil
 	}
-	evtID := content.RelatesTo.EventID
+	evtID := content.RelatesTo.GetAnnotationID()
 	if evtID == "" || !strings.HasPrefix(content.RelatesTo.Key, proc.ReactionCommandPrefix) {
 		return nil
 	}
@@ -118,9 +118,9 @@ func DeleteAllReactions(ctx context.Context, client *mautrix.Client, evt *event.
 	if relation == nil {
 		return
 	}
-	targetEvt := relation.GetReplyTo()
+	targetEvt := relation.GetAnnotationID()
 	if targetEvt == "" {
-		targetEvt = relation.GetAnnotationID()
+		targetEvt = relation.GetReplyTo()
 	}
 	if targetEvt == "" {
 		return

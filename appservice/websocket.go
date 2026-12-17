@@ -259,7 +259,7 @@ func (as *AppService) RequestWebsocket(ctx context.Context, cmd *WebsocketReques
 }
 
 func (as *AppService) unknownCommandHandler(cmd WebsocketCommand) (bool, any) {
-	zerolog.Ctx(cmd.Ctx).Warn().Msg("No handler for websocket command")
+	as.Log.Warn().Str("ws_command", cmd.Command).Msg("No handler for websocket command")
 	return false, fmt.Errorf("unknown request type")
 }
 

@@ -107,6 +107,7 @@ func (helper *CryptoHelper) Init(ctx context.Context) error {
 	encryptionConfig := helper.bridge.Config.Encryption
 	helper.mach.SendKeysMinTrust = encryptionConfig.VerificationLevels.Receive
 	helper.mach.PlaintextMentions = encryptionConfig.PlaintextMentions
+	helper.mach.MSC4392Relations = encryptionConfig.MSC4392
 
 	helper.mach.DeleteOutboundKeysOnAck = encryptionConfig.DeleteKeys.DeleteOutboundOnAck
 	helper.mach.DontStoreOutboundKeys = encryptionConfig.DeleteKeys.DontStoreOutbound

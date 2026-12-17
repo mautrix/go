@@ -60,6 +60,8 @@ func (vh *VerificationHelper) HandleScannedQRData(ctx context.Context, data []by
 		theirSigningKeys, err := vh.mach.GetCrossSigningPublicKeys(ctx, txn.TheirUserID)
 		if err != nil {
 			return vh.cancelVerificationTxn(ctx, txn, event.VerificationCancelCodeKeyMismatch, "couldn't get %s's cross-signing keys: %w", txn.TheirUserID, err)
+		} else if theirSigningKeys == nil {
+			return vh.cancelVerificationTxn(ctx, txn, event.VerificationCancelCodeKeyMismatch, "%s doesn't have cross-signing keys", txn.TheirUserID)
 		}
 		if bytes.Equal(theirSigningKeys.MasterKey.Bytes(), qrCode.Key1[:]) {
 			log.Info().Msg("Verified that the other device has the master key we expected")
@@ -249,6 +251,8 @@ func (vh *VerificationHelper) ConfirmQRCodeScanned(ctx context.Context, txnID id
 		theirSigningKeys, err := vh.mach.GetCrossSigningPublicKeys(ctx, txn.TheirUserID)
 		if err != nil {
 			return vh.cancelVerificationTxn(ctx, txn, event.VerificationCancelCodeKeyMismatch, "couldn't get %s's cross-signing keys: %w", txn.TheirUserID, err)
+		} else if theirSigningKeys == nil {
+			return vh.cancelVerificationTxn(ctx, txn, event.VerificationCancelCodeKeyMismatch, "%s doesn't have cross-signing keys", txn.TheirUserID)
 		}
 
 		if err := vh.mach.SignUser(ctx, txn.TheirUserID, theirSigningKeys.MasterKey); err != nil {
@@ -325,6 +329,9 @@ func (vh *VerificationHelper) generateQRCode(ctx context.Context, txn *Verificat
 		theirSigningKeys, err := vh.mach.GetCrossSigningPublicKeys(ctx, txn.TheirUserID)
 		if err != nil {
 			return nil, err
+		} else if theirSigningKeys == nil {
+			log.Info().Msg("Not generating QR code as the other user doesn't have cross-signing keys")
+			return nil, nil
 		}
 		key2 = theirSigningKeys.MasterKey.Bytes()
 	case QRCodeModeSelfVerifyingMasterKeyTrusted:
@@ -347,6 +354,9 @@ func (vh *VerificationHelper) generateQRCode(ctx context.Context, txn *Verificat
 		log.Fatal().Int("mode", int(mode)).Msg("Unknown QR code mode")
 	}
 
+	if len(key1) != 32 || len(key2) != 32 {
+		return nil, fmt.Errorf("invalid key length for QR code: %d and %d", len(key1), len(key2))
+	}
 	qrCode := NewQRCode(mode, txn.TransactionID, [32]byte(key1), [32]byte(key2))
 	txn.QRCodeSharedSecret = qrCode.SharedSecret
 	return qrCode, nil

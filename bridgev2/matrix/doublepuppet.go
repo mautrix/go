@@ -50,6 +50,8 @@ func (dp *doublePuppetUtil) newClient(ctx context.Context, mxid id.UserID, acces
 				resp, err := mautrix.DiscoverClientAPI(ctx, homeserver)
 				if err != nil {
 					return nil, fmt.Errorf("failed to find homeserver URL for %s: %v", homeserver, err)
+				} else if resp == nil || resp.Homeserver.BaseURL == "" {
+					return nil, fmt.Errorf("failed to find homeserver URL for %s: no client .well-known found", homeserver)
 				}
 				homeserverURL = resp.Homeserver.BaseURL
 				dp.discoveryCache[homeserver] = homeserverURL

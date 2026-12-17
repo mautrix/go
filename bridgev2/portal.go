@@ -171,7 +171,7 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 			return nil, fmt.Errorf("failed to load parent portal (%s): %w", portal.ParentKey, err)
 		}
 	}
-	if portal.RelayLoginID != "" {
+	if portal.RelayLoginID != "" && br.Config.Relay.Enabled {
 		portal.Relay, err = br.unlockedGetExistingUserLoginByID(ctx, portal.RelayLoginID)
 		if err != nil {
 			delete(br.portalsByKey, portal.PortalKey)
@@ -646,7 +646,7 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 		if !isStateRequest && res.Error != nil && evt.evt.StateKey != nil {
 			portal.revertRoomMeta(ctx, evt.evt)
 		}
-		if isStateRequest && res.Success && !res.SkipStateEcho {
+		if isStateRequest && res.Success && !res.Ignored && !res.SkipStateEcho {
 			portal.sendRoomMeta(
 				ctx,
 				evt.sender.DoublePuppet(ctx),
@@ -838,7 +838,7 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 			return EventHandlingResultIgnored
 		}
 	}
-	if evt.Type == event.StateTombstone {
+	if evt.Type == event.StateTombstone && !isStateRequest {
 		// Tombstones aren't bridged so they don't need a login
 		return portal.handleMatrixTombstone(ctx, evt)
 	}
@@ -975,6 +975,9 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	case event.BeeperAcceptMessageRequest:
 		return portal.handleMatrixAcceptMessageRequest(ctx, login, origSender, evt)
 	default:
+		if isStateRequest {
+			return EventHandlingResultIgnored.WithMSSError(fmt.Errorf("%w of type %s", ErrRoomMetadataNotSupported, evt.Type))
+		}
 		return EventHandlingResultIgnored
 	}
 }
@@ -2263,7 +2266,7 @@ func (portal *Portal) handleMatrixMembership(
 		sender.inPortalCache.Remove(portal.PortalKey)
 		if !portal.Bridge.Config.BridgeMatrixLeave {
 			log.Debug().Str("prev_membership", string(membershipChangeType.From)).Msg("Dropping leave event")
-			return EventHandlingResultIgnored
+			return EventHandlingResultSuccess
 		}
 	}
 	targetGhost, _ := target.(*Ghost)
@@ -2586,7 +2589,19 @@ func (portal *Portal) UpdateMatrixRoomID(
 	// and unlock it before return if nothing goes wrong.
 	unlockCacheLock := sync.OnceFunc(portal.Bridge.cacheLock.Unlock)
 	defer unlockCacheLock()
-	if existingPortal, alreadyExists := portal.Bridge.portalsByMXID[newRoomID]; alreadyExists && !params.OverwriteOldPortal {
+	existingPortal, alreadyExists := portal.Bridge.portalsByMXID[newRoomID]
+	if !alreadyExists {
+		dbPortal, err := portal.Bridge.DB.Portal.GetByMXID(ctx, newRoomID)
+		if err != nil {
+			return fmt.Errorf("failed to check if replacement room is a portal: %w", err)
+		}
+		existingPortal, err = portal.Bridge.loadPortalWithCacheCheck(ctx, dbPortal)
+		if err != nil {
+			return fmt.Errorf("failed to load existing portal for replacement room: %w", err)
+		}
+		alreadyExists = existingPortal != nil
+	}
+	if alreadyExists && !params.OverwriteOldPortal {
 		log.Warn().Msg("Replacement room is already a portal, ignoring")
 		return ErrTargetRoomIsPortal
 	} else if alreadyExists {
@@ -4528,6 +4543,14 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			log.Err(err).Msg("Failed to fetch children to delete")
 			return EventHandlingResultFailed.WithError(err)
 		}
+		var hasOtherChildren bool
+		if evt.DeleteOnlyForMe() {
+			children = slices.DeleteFunc(children, func(child *Portal) bool {
+				isOther := child.Receiver != "" && child.Receiver != source.ID
+				hasOtherChildren = hasOtherChildren || isOther
+				return isOther
+			})
+		}
 		log.Debug().
 			Int("portal_count", len(children)).
 			Msg("Deleting child portals before remote chat delete")
@@ -4546,6 +4569,10 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		}
 		wg.Wait()
 		log.Debug().Msg("Finished deleting child portals")
+		if hasOtherChildren {
+			log.Debug().Msg("Not deleting portal with children owned by other logins")
+			return EventHandlingResultSuccess
+		}
 	}
 	err := portal.Delete(ctx)
 	if err != nil {

@@ -229,6 +229,9 @@ func copySomeKeys(original, decrypted *event.Event) {
 	isScheduled, _ := original.Content.Raw["com.beeper.scheduled"].(bool)
 	_, alreadyExists := decrypted.Content.Raw["com.beeper.scheduled"]
 	if isScheduled && !alreadyExists {
+		if decrypted.Content.Raw == nil {
+			decrypted.Content.Raw = make(map[string]any)
+		}
 		decrypted.Content.Raw["com.beeper.scheduled"] = true
 	}
 }

@@ -72,6 +72,9 @@ var (
 
 	ErrFederationDisabled = AuthFailError{Index: "4", Message: "federation is disabled for this room"}
 
+	ErrAliasesWithoutStateKey  = AuthFailError{Index: "4.1", Message: "m.room.aliases event has no state key"}
+	ErrAliasesStateKeyMismatch = AuthFailError{Index: "4.2", Message: "m.room.aliases state key doesn't match sender server"}
+
 	ErrMemberNotState                  = AuthFailError{Index: "5.1", Message: "m.room.member event is not a state event"}
 	ErrNotSignedByAuthoriser           = AuthFailError{Index: "5.2", Message: "m.room.member event is not signed by server of join_authorised_via_users_server"}
 	ErrCantJoinOtherUser               = AuthFailError{Index: "5.3.2", Message: "can't send join event with different state key"}
@@ -220,6 +223,14 @@ func Authorize(
 		// 4. If the content of the m.room.create event in the room state has the property m.federate set to false,
 		//    and the sender domain of the event does not match the sender domain of the create event, reject.
 		return ErrFederationDisabled
+	}
+	if evt.Type == event.StateAliases.Type && roomVersion.SpecialCasedAliasesAuth() {
+		if evt.StateKey == nil {
+			return ErrAliasesWithoutStateKey
+		} else if *evt.StateKey != evt.Sender.Homeserver() {
+			return ErrAliasesStateKeyMismatch
+		}
+		return nil
 	}
 	if evt.Type == event.StateMember.Type {
 		// 5. If type is m.room.member:
@@ -671,12 +682,14 @@ func authorizePowerLevels(roomVersion id.RoomVersion, evt, createEvt *pdu.PDU, a
 	); err != nil {
 		return err
 	}
-	if err := allowPowerChangeMap(
-		roomVersion, *senderPLPtr, "notifications", "",
-		gjson.GetBytes(oldPL.Content, "notifications"),
-		gjson.GetBytes(evt.Content, "notifications"),
-	); err != nil {
-		return err
+	if roomVersion.NotificationsPowerLevels() {
+		if err := allowPowerChangeMap(
+			roomVersion, *senderPLPtr, "notifications", "",
+			gjson.GetBytes(oldPL.Content, "notifications"),
+			gjson.GetBytes(evt.Content, "notifications"),
+		); err != nil {
+			return err
+		}
 	}
 	if err := allowPowerChangeMap(
 		roomVersion, *senderPLPtr, "users", evt.Sender.String(),

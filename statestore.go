@@ -158,25 +158,23 @@ func (store *MemoryStateStore) MarkRegistered(_ context.Context, userID id.UserI
 
 func (store *MemoryStateStore) GetRoomMembers(_ context.Context, roomID id.RoomID) (map[id.UserID]*event.MemberEventContent, error) {
 	store.membersLock.RLock()
-	members, ok := store.Members[roomID]
-	store.membersLock.RUnlock()
-	if !ok {
+	defer store.membersLock.RUnlock()
+	members := maps.Clone(store.Members[roomID])
+	if members == nil {
 		members = make(map[id.UserID]*event.MemberEventContent)
-		store.membersLock.Lock()
-		store.Members[roomID] = members
-		store.membersLock.Unlock()
 	}
 	return members, nil
 }
 
-func (store *MemoryStateStore) GetRoomJoinedOrInvitedMembers(ctx context.Context, roomID id.RoomID) ([]id.UserID, error) {
-	members, err := store.GetRoomMembers(ctx, roomID)
-	if err != nil {
-		return nil, err
-	}
+func (store *MemoryStateStore) GetRoomJoinedOrInvitedMembers(_ context.Context, roomID id.RoomID) ([]id.UserID, error) {
+	store.membersLock.RLock()
+	defer store.membersLock.RUnlock()
+	members := store.Members[roomID]
 	ids := make([]id.UserID, 0, len(members))
-	for id := range members {
-		ids = append(ids, id)
+	for userID, member := range members {
+		if member.Membership == event.MembershipJoin || member.Membership == event.MembershipInvite {
+			ids = append(ids, userID)
+		}
 	}
 	return ids, nil
 }
@@ -352,8 +350,12 @@ func (store *MemoryStateStore) GetCreate(ctx context.Context, roomID id.RoomID) 
 
 func (store *MemoryStateStore) SetEncryptionEvent(_ context.Context, roomID id.RoomID, content *event.EncryptionEventContent) error {
 	store.encryptionLock.Lock()
+	defer store.encryptionLock.Unlock()
+	if existing := store.Encryption[roomID]; existing != nil && existing.Algorithm == id.AlgorithmMegolmV1 &&
+		(content == nil || content.Algorithm != id.AlgorithmMegolmV1) {
+		return nil
+	}
 	store.Encryption[roomID] = content
-	store.encryptionLock.Unlock()
 	return nil
 }
 

@@ -843,7 +843,7 @@ func (vh *VerificationHelper) trustKeysAfterMACCheck(ctx context.Context, txn Ve
 		theirSigningKeys, err := vh.mach.GetCrossSigningPublicKeys(ctx, txn.TheirUserID)
 		if err != nil {
 			return fmt.Errorf("couldn't get %s's cross-signing keys: %w", txn.TheirUserID, err)
-		} else if theirSigningKeys.MasterKey.String() != masterKey {
+		} else if theirSigningKeys == nil || theirSigningKeys.MasterKey.String() != masterKey {
 			return fmt.Errorf("master keys do not match")
 		}
 

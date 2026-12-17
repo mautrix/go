@@ -92,7 +92,9 @@ func (br *Bridge) ReIDPortal(ctx context.Context, source, target networkid.Porta
 	}
 	if sourcePortal.MXID == "" {
 		log.Info().Msg("Source portal doesn't have Matrix room, deleting row")
+		acquireCacheLock()
 		err = sourcePortal.unlockedDelete(ctx)
+		br.cacheLock.Unlock()
 		if err != nil {
 			return ReIDResultError, nil, fmt.Errorf("failed to delete source portal: %w", err)
 		}

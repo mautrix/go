@@ -128,6 +128,8 @@ func (rp *RespPush) Is(other error) bool {
 	return true
 }
 
+const maxResponseSize = 64 * 1024
+
 func (pn *PushNotification) Push(ctx context.Context, url string) error {
 	payload, err := json.Marshal(&ReqPush{Notification: pn})
 	if err != nil {
@@ -143,8 +145,12 @@ func (pn *PushNotification) Push(ctx context.Context, url string) error {
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send push request: %w", err)
-	} else if body, err := io.ReadAll(resp.Body); err != nil {
+	}
+	defer resp.Body.Close()
+	if body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1)); err != nil {
 		return fmt.Errorf("failed to read push response body (status %d): %v", resp.StatusCode, err)
+	} else if len(body) > maxResponseSize {
+		return fmt.Errorf("push response body too large (status %d)", resp.StatusCode)
 	} else if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("unexpected status code %d: %s", resp.StatusCode, bytes.ReplaceAll(body, []byte("\n"), []byte("\\n")))
 	} else if err = json.Unmarshal(body, &respData); err != nil {

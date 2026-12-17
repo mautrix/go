@@ -224,6 +224,13 @@ func (h *Helper) handleEvent(ctx context.Context, evt *event.Event) []*event.Eve
 	case event.ToDeviceBeeperStreamSubscribe:
 		h.handleSubscribeEvent(ctx, evt)
 	case event.ToDeviceBeeperStreamUpdate:
+		update := evt.Content.AsBeeperStreamUpdate()
+		h.lock.RLock()
+		sub := h.subscriptions[streamKey{roomID: update.RoomID, eventID: update.EventID}]
+		h.lock.RUnlock()
+		if sub == nil || sub.descriptor.Encryption != nil || evt.Sender != sub.descriptor.UserID {
+			return nil
+		}
 		return expandStreamUpdateEvent(evt)
 	case event.ToDeviceEncrypted:
 		return h.handleEncryptedEvent(ctx, evt)
@@ -337,6 +344,9 @@ func normalizeUpdateContent(roomID id.RoomID, eventID id.EventID, content map[st
 		return nil, fmt.Errorf("missing beeper stream identifiers")
 	}
 	raw := maps.Clone(content)
+	if raw == nil {
+		raw = make(map[string]any)
+	}
 	if _, ok := raw["room_id"]; ok {
 		return nil, fmt.Errorf("beeper stream payload may not override room_id")
 	} else if _, ok := raw["event_id"]; ok {

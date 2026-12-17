@@ -44,8 +44,16 @@ func ResolveMedia(ctx context.Context, login *bridgev2.UserLogin, eventID id.Eve
 	if err != nil {
 		log.Err(err).Msg("Failed to get message from database")
 		return nil, mautrix.MUnknown.WithMessage("Failed to get message from database").WithInternalError(err)
-	} else if msg == nil {
+	} else if msg == nil || (msg.Room.Receiver != "" && msg.Room.Receiver != login.ID) {
 		return nil, mautrix.MNotFound.WithMessage("Target message not found")
+	} else if msg.Room.Receiver == "" {
+		up, err := login.Bridge.DB.UserPortal.Get(ctx, login.UserLogin, msg.Room)
+		if err != nil {
+			log.Err(err).Msg("Failed to get user portal from database")
+			return nil, mautrix.MUnknown.WithMessage("Failed to get user portal from database").WithInternalError(err)
+		} else if up == nil {
+			return nil, mautrix.MNotFound.WithMessage("Target message not found")
+		}
 	}
 	portal, err := login.Bridge.GetExistingPortalByKey(ctx, msg.Room)
 	if err != nil {
