@@ -174,7 +174,7 @@ func (o *MegolmInboundSession) HasSameKey(otherRaw olm.InboundGroupSession) bool
 	} else if theirInitialRatchet.Counter > ourInitialRatchet.Counter {
 		ourInitialRatchet.AdvanceTo(theirInitialRatchet.Counter)
 	}
-	return hmac.Equal(other.InitialRatchet.Data[:], o.InitialRatchet.Data[:])
+	return hmac.Equal(ourInitialRatchet.Data[:], theirInitialRatchet.Data[:])
 }
 
 // Export returns the base64-encoded ratchet key for this session, at the given
