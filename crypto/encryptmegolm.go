@@ -397,14 +397,14 @@ func (mach *OlmMachine) addMegolmSessionRecipient(ctx context.Context, device *i
 }
 
 func (mach *OlmMachine) encryptAndSendGroupSession(ctx context.Context, session *OutboundGroupSession, olmSessions map[id.UserID]map[id.DeviceID]deviceSessionWrapper) error {
+	log := zerolog.Ctx(ctx)
 	if _, err := mach.GetOwnCrossSigningPublicKeys(ctx); err != nil {
-		return fmt.Errorf("failed to get own cross-signing public keys: %w", err)
+		log.Err(err).Msg("Failed to get own cross-signing public keys")
 	}
 
 	mach.olmLock.Lock()
 	unlockOlm := exsync.SimpleOnceFunc(mach.olmLock.Unlock)
 	defer unlockOlm()
-	log := zerolog.Ctx(ctx)
 	log.Trace().Msg("Encrypting group session for all found devices")
 	deviceCount := 0
 	toDevice := &mautrix.ReqSendToDevice{Messages: make(map[id.UserID]map[id.DeviceID]*event.Content)}

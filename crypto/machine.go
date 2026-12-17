@@ -619,7 +619,7 @@ func (mach *OlmMachine) GetOrFetchDeviceByKey(ctx context.Context, userID id.Use
 // SendEncryptedToDevice sends an Olm-encrypted event to the given user device.
 func (mach *OlmMachine) SendEncryptedToDevice(ctx context.Context, device *id.Device, evtType event.Type, content event.Content) error {
 	if _, err := mach.GetOwnCrossSigningPublicKeys(ctx); err != nil {
-		return fmt.Errorf("failed to get own cross-signing public keys: %w", err)
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to get own cross-signing keys")
 	}
 
 	if err := mach.createOutboundSessions(ctx, map[id.UserID]map[id.DeviceID]*id.Device{
