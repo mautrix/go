@@ -701,6 +701,9 @@ func (mach *OlmMachine) storeGroupSessionInner(ctx context.Context, igs *Inbound
 	if err != nil && !errors.Is(err, ErrGroupSessionWithheld) {
 		return fmt.Errorf("failed to check for existing group session: %w", err)
 	} else if existing != nil {
+		if existing.Internal.IsVerified() && !igs.Internal.IsVerified() && !existing.Internal.HasSameKey(igs.Internal) {
+			return fmt.Errorf("new session has different key than existing verified session, refusing to overwrite")
+		}
 		if existing.Internal.FirstKnownIndex() <= igs.Internal.FirstKnownIndex() {
 			if existing.KeySource == id.KeySourceDirect || igs.KeySource != id.KeySourceDirect {
 				// The new session is no better than the existing one, don't do anything.

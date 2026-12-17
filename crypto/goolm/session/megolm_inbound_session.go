@@ -1,6 +1,7 @@
 package session
 
 import (
+	"crypto/hmac"
 	"encoding/base64"
 	"fmt"
 
@@ -156,6 +157,24 @@ func (o *MegolmInboundSession) Decrypt(ciphertext []byte) ([]byte, uint, error) 
 // ID returns the base64 endoded signing key
 func (o *MegolmInboundSession) ID() id.SessionID {
 	return id.SessionID(base64.RawStdEncoding.EncodeToString(o.SigningKey))
+}
+
+func (o *MegolmInboundSession) HasSameKey(otherRaw olm.InboundGroupSession) bool {
+	other, ok := otherRaw.(*MegolmInboundSession)
+	if !ok {
+		return false
+	}
+	if !o.SigningKey.Equal(other.SigningKey) {
+		return false
+	}
+	ourInitialRatchet := o.InitialRatchet
+	theirInitialRatchet := other.InitialRatchet
+	if ourInitialRatchet.Counter > theirInitialRatchet.Counter {
+		theirInitialRatchet.AdvanceTo(ourInitialRatchet.Counter)
+	} else if theirInitialRatchet.Counter > ourInitialRatchet.Counter {
+		ourInitialRatchet.AdvanceTo(theirInitialRatchet.Counter)
+	}
+	return hmac.Equal(other.InitialRatchet.Data[:], o.InitialRatchet.Data[:])
 }
 
 // Export returns the base64-encoded ratchet key for this session, at the given

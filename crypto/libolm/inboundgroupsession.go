@@ -287,6 +287,11 @@ func (s *InboundGroupSession) ID() id.SessionID {
 	return id.SessionID(sessionID[:r])
 }
 
+func (o *InboundGroupSession) HasSameKey(other olm.InboundGroupSession) bool {
+	// libolm doesn't support checking ratchet state
+	return o.ID() == other.ID()
+}
+
 // FirstKnownIndex returns the first message index we know how to decrypt.
 func (s *InboundGroupSession) FirstKnownIndex() uint32 {
 	return uint32(C.olm_inbound_group_session_first_known_index((*C.OlmInboundGroupSession)(s.int)))
