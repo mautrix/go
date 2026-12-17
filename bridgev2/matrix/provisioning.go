@@ -935,6 +935,10 @@ func (prov *ProvisioningAPI) ImportImagePack(w http.ResponseWriter, r *http.Requ
 		resp, err = provisionutil.PreviewImagePack(r.Context(), login, r.URL.Query().Get("pack_url"))
 	}
 	if err != nil {
+		if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+			w.WriteHeader(499)
+			return
+		}
 		RespondWithError(w, err, "Internal error importing image pack")
 		return
 	}
@@ -948,6 +952,10 @@ func (prov *ProvisioningAPI) ListImagePacks(w http.ResponseWriter, r *http.Reque
 	}
 	resp, err := provisionutil.ListImagePacks(r.Context(), login)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+			w.WriteHeader(499)
+			return
+		}
 		RespondWithError(w, err, "Internal error listing image packs")
 		return
 	}
