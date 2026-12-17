@@ -11,6 +11,7 @@ import (
 	"context"
 	"slices"
 
+	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/exzerolog"
 
 	"maunium.net/go/mautrix"
@@ -18,10 +19,20 @@ import (
 	"maunium.net/go/mautrix/id"
 )
 
-func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningKeys map[id.UserID]mautrix.CrossSigningKeys, deviceKeys map[id.UserID]map[id.DeviceID]mautrix.DeviceKeys) {
+func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningKeys map[id.UserID]mautrix.CrossSigningKeys, deviceKeys map[id.UserID]map[id.DeviceID]mautrix.DeviceKeys, publishCounter uint64) {
 	log := mach.machOrContextLog(ctx)
 	for userID, userKeys := range crossSigningKeys {
+		var unlockFn func()
 		log := log.With().Stringer("user_id", userID).Logger()
+		if userID == mach.Client.UserID {
+			mach.crossSigningLock.Lock()
+			unlockFn = exsync.SimpleOnceFunc(mach.crossSigningLock.Unlock)
+			defer unlockFn()
+		}
+		if userID == mach.Client.UserID && mach.ownCrossSigningPublishCounter.Load() != publishCounter {
+			log.Debug().Msg("Ignoring own cross-signing keys from query that started before new keys were published")
+			continue
+		}
 		currentKeys, err := mach.CryptoStore.GetCrossSigningKeys(ctx, userID)
 		if err != nil {
 			log.Error().Err(err).
@@ -98,8 +109,8 @@ func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningK
 			}
 		}
 
-		if userID == mach.Client.UserID && mach.CrossSigningKeys != nil {
-			ownKeys := mach.CrossSigningKeys.PublicKeys()
+		if ownPrivateKeys := mach.getCrossSigningKeysUnlocked(); userID == mach.Client.UserID && ownPrivateKeys != nil {
+			ownKeys := ownPrivateKeys.PublicKeys()
 			for _, usage := range userKeys.Usage {
 				var ownKey id.Ed25519
 				switch usage {
@@ -117,7 +128,7 @@ func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningK
 						Str("usage", string(usage)).
 						Stringer("private_key", ownKey).
 						Msg("Own cross-signing key changed, dropping cached private keys")
-					mach.CrossSigningKeys = nil
+					mach.setCrossSigningKeysUnlocked(nil)
 					break
 				}
 			}
@@ -128,6 +139,9 @@ func (mach *OlmMachine) storeCrossSigningKeys(ctx context.Context, crossSigningK
 			log.Debug().Msg("Resetting internal cross-signing key cache")
 			mach.crossSigningPubkeys = nil
 			mach.crossSigningPubkeysFetched = false
+		}
+		if unlockFn != nil {
+			unlockFn()
 		}
 	}
 }

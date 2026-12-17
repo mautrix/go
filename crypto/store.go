@@ -673,8 +673,8 @@ func (gs *MemoryStore) GetOutdatedTrackedUsers(_ context.Context) ([]id.UserID, 
 }
 
 func (gs *MemoryStore) PutCrossSigningKey(_ context.Context, userID id.UserID, usage id.CrossSigningUsage, key id.Ed25519) error {
-	gs.lock.RLock()
-	defer gs.lock.RUnlock()
+	gs.lock.Lock()
+	defer gs.lock.Unlock()
 	userKeys, ok := gs.CrossSigningKeys[userID]
 	if !ok {
 		userKeys = make(map[id.CrossSigningUsage]id.CrossSigningKey)
@@ -701,12 +701,12 @@ func (gs *MemoryStore) GetCrossSigningKeys(_ context.Context, userID id.UserID) 
 	if !ok {
 		return map[id.CrossSigningUsage]id.CrossSigningKey{}, nil
 	}
-	return keys, nil
+	return maps.Clone(keys), nil
 }
 
 func (gs *MemoryStore) ResetMasterKeyTOFU(_ context.Context, userID id.UserID, key id.Ed25519) error {
-	gs.lock.RLock()
-	defer gs.lock.RUnlock()
+	gs.lock.Lock()
+	defer gs.lock.Unlock()
 	userKeys, ok := gs.CrossSigningKeys[userID]
 	if !ok {
 		return fmt.Errorf("no cross-signing keys for user %s", userID)

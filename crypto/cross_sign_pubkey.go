@@ -10,6 +10,8 @@ import (
 	"context"
 	"fmt"
 
+	"go.mau.fi/util/exsync"
+
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 )
@@ -27,7 +29,7 @@ func (mach *OlmMachine) GetOwnCrossSigningVerificationStatus(ctx context.Context
 		return
 	}
 	// If we have the private keys, it means we trust the public keys too
-	if mach.CrossSigningKeys != nil && *mach.CrossSigningKeys.PublicKeys() == *pubkeys {
+	if ownKeys := mach.GetCrossSigningKeys(); ownKeys != nil && *ownKeys.PublicKeys() == *pubkeys {
 		return true, true, true, nil
 	}
 	masterKeyVerified, err = mach.CryptoStore.IsKeySignedBy(
@@ -70,23 +72,31 @@ func (mach *OlmMachine) GetOwnVerificationStatus(ctx context.Context) (hasKeys, 
 }
 
 func (mach *OlmMachine) GetOwnCrossSigningPublicKeys(ctx context.Context) (*CrossSigningPublicKeysCache, error) {
+	mach.crossSigningLock.Lock()
+	unlockOnce := exsync.SimpleOnceFunc(mach.crossSigningLock.Unlock)
+	defer unlockOnce()
 	if mach.crossSigningPubkeys != nil {
 		return mach.crossSigningPubkeys, nil
 	}
-	if mach.CrossSigningKeys != nil {
-		mach.crossSigningPubkeys = mach.CrossSigningKeys.PublicKeys()
+	if ownKeys := mach.getCrossSigningKeysUnlocked(); ownKeys != nil {
+		mach.crossSigningPubkeys = ownKeys.PublicKeys()
 		return mach.crossSigningPubkeys, nil
 	}
 	if mach.crossSigningPubkeysFetched {
 		return nil, nil
 	}
+	unlockOnce()
 	cspk, err := mach.GetCrossSigningPublicKeys(ctx, mach.Client.UserID)
 	if err != nil {
 		return nil, err
 	}
-	mach.crossSigningPubkeys = cspk
-	mach.crossSigningPubkeysFetched = true
-	return mach.crossSigningPubkeys, nil
+	mach.crossSigningLock.Lock()
+	if !mach.crossSigningPubkeysFetched {
+		mach.crossSigningPubkeys = cspk
+		mach.crossSigningPubkeysFetched = true
+	}
+	mach.crossSigningLock.Unlock()
+	return cspk, nil
 }
 
 func (mach *OlmMachine) GetCrossSigningPublicKeys(ctx context.Context, userID id.UserID) (*CrossSigningPublicKeysCache, error) {

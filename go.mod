@@ -17,7 +17,7 @@ require (
 	github.com/tidwall/gjson v1.21.3
 	github.com/tidwall/sjson v1.2.12
 	github.com/yuin/goldmark v1.8.8
-	go.mau.fi/util v0.12.0
+	go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536
 	go.mau.fi/zeroconfig v0.2.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef

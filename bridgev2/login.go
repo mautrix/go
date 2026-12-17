@@ -181,6 +181,7 @@ type LoginFlow struct {
 	Description l10n.Message `json:"description"`
 	ID          string       `json:"id"`
 
+	ReloginOnly                bool               `json:"relogin_only,omitzero"`
 	RequiredClientCapabilities []ClientCapability `json:"required_client_capabilities,omitempty"`
 }
 
