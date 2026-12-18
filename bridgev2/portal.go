@@ -2246,17 +2246,7 @@ func (portal *Portal) handleMatrixMembership(
 			Str("prev_membership", string(prevContent.Membership)).
 			Str("target_user_id", evt.GetStateKey())
 	})
-	api, ok := sender.Client.(MembershipHandlingNetworkAPI)
-	if !ok {
-		return EventHandlingResultIgnored.WithMSSError(ErrMembershipNotSupported)
-	}
 	targetMXID := id.UserID(*evt.StateKey)
-	target, err := portal.getTargetUser(ctx, targetMXID)
-	if err != nil {
-		log.Err(err).Msg("Failed to get member event target")
-		return EventHandlingResultFailed.WithMSSError(err)
-	}
-
 	membershipChangeType := MembershipChangeType{
 		From:   prevContent.Membership,
 		To:     content.Membership,
@@ -2268,6 +2258,15 @@ func (portal *Portal) handleMatrixMembership(
 			log.Debug().Str("prev_membership", string(membershipChangeType.From)).Msg("Dropping leave event")
 			return EventHandlingResultSuccess
 		}
+	}
+	api, ok := sender.Client.(MembershipHandlingNetworkAPI)
+	if !ok {
+		return EventHandlingResultIgnored.WithMSSError(ErrMembershipNotSupported)
+	}
+	target, err := portal.getTargetUser(ctx, targetMXID)
+	if err != nil {
+		log.Err(err).Msg("Failed to get member event target")
+		return EventHandlingResultFailed.WithMSSError(err)
 	}
 	targetGhost, _ := target.(*Ghost)
 	membershipChange := &MatrixMembershipChange{
