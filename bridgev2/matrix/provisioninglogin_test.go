@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,9 +26,8 @@ import (
 
 type testLoginNetwork struct {
 	bridgev2.NetworkConnector
-	submit    chan struct{}
-	release   chan struct{}
-	cancelled atomic.Int32
+	submit  chan struct{}
+	release chan struct{}
 }
 
 func (n *testLoginNetwork) CreateLogin(ctx context.Context, user *bridgev2.User, flowID string) (bridgev2.LoginProcess, error) {
@@ -60,9 +58,7 @@ func (p *testLoginProcess) SubmitUserInput(ctx context.Context, input map[string
 	}, nil
 }
 
-func (p *testLoginProcess) Cancel() {
-	p.net.cancelled.Add(1)
-}
+func (p *testLoginProcess) Cancel() {}
 
 func newTestLoginProvisioning(t *testing.T) (*ProvisioningAPI, *testLoginNetwork, http.Handler) {
 	t.Helper()
@@ -127,26 +123,4 @@ func TestProvisioningActiveLogins(t *testing.T) {
 	rec = <-stepDone
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Empty(t, prov.ActiveLogins())
-}
-
-func TestProvisioningSetLoginsBlocked(t *testing.T) {
-	prov, net, handler := newTestLoginProvisioning(t)
-
-	prov.SetLoginsBlocked(true)
-	rec := startTestLogin(t, handler)
-	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	var errResp struct {
-		ErrCode  string `json:"errcode"`
-		CanRetry bool   `json:"com.beeper.can_retry"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errResp))
-	assert.Equal(t, ErrLoginsBlocked.ErrCode, errResp.ErrCode)
-	assert.True(t, errResp.CanRetry)
-	assert.EqualValues(t, 1, net.cancelled.Load())
-	assert.Empty(t, prov.ActiveLogins())
-
-	prov.SetLoginsBlocked(false)
-	rec = startTestLogin(t, handler)
-	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Len(t, prov.ActiveLogins(), 1)
 }

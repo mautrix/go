@@ -140,9 +140,8 @@ type ActiveLogin struct {
 // ActiveLogins returns the provisioning API login processes that haven't finished yet.
 // Logins started with the login bot command are not included.
 //
-// Login processes only exist in memory, so stopping the bridge loses them. To stop the bridge
-// without losing a login that starts concurrently, call SetLoginsBlocked(true) before ActiveLogins:
-// every new provisioning API login is then either included in the result or rejected with ErrLoginsBlocked.
+// Login processes only exist in memory, so stopping the bridge loses them. Callers that control
+// the bridge lifecycle can use this to postpone a stop while a login is in progress.
 func (prov *ProvisioningAPI) ActiveLogins() []ActiveLogin {
 	prov.loginsLock.RLock()
 	defer prov.loginsLock.RUnlock()
@@ -164,14 +163,6 @@ func (prov *ProvisioningAPI) ActiveLogins() []ActiveLogin {
 	return active
 }
 
-// SetLoginsBlocked sets whether new provisioning API login processes are rejected with ErrLoginsBlocked.
-// Login processes that already exist and logins started with the login bot command are not affected.
-func (prov *ProvisioningAPI) SetLoginsBlocked(blocked bool) {
-	prov.loginsLock.Lock()
-	prov.loginsBlocked = blocked
-	prov.loginsLock.Unlock()
-}
-
 const (
 	completedLoginGeneration     = 10 * time.Minute
 	completedLoginGenerationSize = 128
@@ -191,7 +182,6 @@ var ErrLoginTimedOut = bridgev2.ErrLoginTimedOut
 var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: "Login process may have been lost because the bridge restarted", StatusCode: http.StatusGone, LoginErrorKind: mautrix.LoginErrorKindInternal}
 var ErrNoPendingChallenge = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.NO_PENDING_CHALLENGE", Err: "No pending challenge to resolve", StatusCode: http.StatusNotFound, LoginErrorKind: mautrix.LoginErrorKindAbandoned}
 var ErrLoginAlreadyFinished = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED", Err: "Login process was already finished", StatusCode: http.StatusGone}
-var ErrLoginsBlocked = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGINS_BLOCKED", Err: "New logins are temporarily blocked, please try again in a moment", StatusCode: http.StatusServiceUnavailable, LoginErrorKind: mautrix.LoginErrorKindInternal, CanRetry: true}
 
 func (prov *ProvisioningAPI) readClientCapabilities(w http.ResponseWriter, r *http.Request) (bridgev2.ClientCapabilities, bool) {
 	var req ReqLoginStart
@@ -237,17 +227,8 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 	}
 	provLogin := newProvLogin(prov, user, login, clientCaps, overrideLogin, "")
 	prov.loginsLock.Lock()
-	blocked := prov.loginsBlocked
-	if !blocked {
-		prov.logins[provLogin.ID] = provLogin
-	}
+	prov.logins[provLogin.ID] = provLogin
 	prov.loginsLock.Unlock()
-	if blocked {
-		login.Cancel()
-		provLogin.CancelCtx()
-		ErrLoginsBlocked.Write(w)
-		return
-	}
 	prov.startLogin(w, r, provLogin)
 }
 
@@ -280,17 +261,11 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 	provLogin := newProvLogin(prov, prov.GetUser(r), process, clientCaps, nil, userLogin.ID)
 	prov.loginsLock.Lock()
 	existing := prov.findChallengeLoginLocked(userLogin.ID, clientCaps)
-	blocked := existing == nil && prov.loginsBlocked
-	if existing == nil && !blocked {
+	if existing == nil {
 		prov.logins[provLogin.ID] = provLogin
 	}
 	prov.loginsLock.Unlock()
-	if blocked {
-		process.Cancel()
-		provLogin.CancelCtx()
-		ErrLoginsBlocked.Write(w)
-		return
-	} else if existing != nil {
+	if existing != nil {
 		process.Cancel()
 		provLogin.CancelCtx()
 		prov.respondWithExistingChallenge(w, r, existing)
