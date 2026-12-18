@@ -230,10 +230,13 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 	updateTask := false
 	task, err = mt.Portal.Bridge.DB.BackfillTask.GetNextForPortal(ctx, mt.Portal.PortalKey, mt.Data != nil)
 	if err != nil {
+		completed = true
 		log.Err(err).Msg("Failed to get backfill task from database")
 	} else if task == nil {
-		log.Warn().Msg("No backfill task found for portal")
+		completed = true
+		log.Debug().Msg("No backfill task found for portal")
 	} else if dispatched, err = mt.Portal.Bridge.DB.BackfillTask.MarkDispatched(ctx, task); err != nil {
+		completed = true
 		log.Err(err).Msg("Failed to mark backfill task as dispatched")
 	} else if !dispatched {
 		completed = true
