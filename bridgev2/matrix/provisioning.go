@@ -165,6 +165,7 @@ func (prov *ProvisioningAPI) Init() {
 	prov.Router.HandleFunc("POST /v3/login/step/{loginProcessID}/{stepID}/{stepType}", prov.PostLoginStep)
 	prov.Router.HandleFunc("POST /v3/login/step/{loginProcessID}/{stepID}/cancel", prov.PostLoginStepCancel)
 	prov.Router.HandleFunc("POST /v3/login/client_http/{loginProcessID}/{txnID}/{reqID}", prov.PostLoginClientHTTP)
+	prov.Router.HandleFunc("POST /v3/login/client_lan/{loginProcessID}/{txnID}/{reqID}", prov.PostLoginClientLAN)
 	prov.Router.HandleFunc("GET /v3/login/client_websocket/{loginProcessID}/{streamID}", prov.GetLoginClientWebSocket)
 	prov.Router.HandleFunc("POST /v3/login/cancel/{loginProcessID}", prov.PostLoginCancel)
 	prov.Router.HandleFunc("POST /v3/logout/{loginID}", prov.PostLogout)
@@ -193,6 +194,7 @@ func (prov *ProvisioningAPI) Init() {
 	prov.Router.HandleFunc("POST /v4/login/step/{loginProcessID}/{stepID}/{stepType}", prov.PostLoginStep)
 	prov.Router.HandleFunc("POST /v4/login/step/{loginProcessID}/{stepID}/cancel", prov.PostLoginStepCancel)
 	prov.Router.HandleFunc("POST /v4/login/client_http/{loginProcessID}/{txnID}/{reqID}", prov.PostLoginClientHTTP)
+	prov.Router.HandleFunc("POST /v4/login/client_lan/{loginProcessID}/{txnID}/{reqID}", prov.PostLoginClientLAN)
 
 	if prov.br.Config.Provisioning.DebugEndpoints {
 		prov.log.Debug().Msg("Enabling debug API at /debug")

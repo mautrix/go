@@ -12,9 +12,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/l10n"
@@ -70,6 +72,7 @@ const (
 	ClientCapabilityWebAuthn  ClientCapability = "webauthn"
 	ClientCapabilityHTTP      ClientCapability = "client_http"
 	ClientCapabilityWebSocket ClientCapability = "client_websocket"
+	ClientCapabilityLAN       ClientCapability = "client_lan"
 	// The client's cookie login webview allows third-party cookies.
 	ClientCapabilityWebviewThirdPartyCookies ClientCapability = "webview_third_party_cookies"
 )
@@ -129,10 +132,16 @@ type FingerprintingRoundTripper interface {
 	SetFingerprint(fingerprint string)
 }
 
+type ClientLAN interface {
+	Listen(ctx context.Context, firstPort, lastPort uint16, timeout time.Duration) (addresses []netip.Addr, port uint16, err error)
+	Respond(ctx context.Context, data []byte) error
+}
+
 type LoginStartParams struct {
 	Override      *UserLogin
 	HTTP          FingerprintingRoundTripper
 	WebSocketHTTP FingerprintingRoundTripper
+	LAN           ClientLAN
 	// ClientCapabilities lists the login features the client supports.
 	// Use [ClientCapabilities.Has] to check it, and store it in the login process if later steps need it.
 	ClientCapabilities ClientCapabilities
@@ -191,6 +200,7 @@ const (
 	LoginStepTypeUserInput      LoginStepType = "user_input"
 	LoginStepTypeCookies        LoginStepType = "cookies"
 	LoginStepTypeClientHTTP     LoginStepType = "client_http"
+	LoginStepTypeClientLAN      LoginStepType = "client_lan"
 	LoginStepTypeDisplayAndWait LoginStepType = "display_and_wait"
 	LoginStepTypeWebAuthn       LoginStepType = "webauthn"
 	LoginStepTypeComplete       LoginStepType = "complete"
@@ -225,6 +235,7 @@ type LoginStep struct {
 	DisplayAndWaitParams *LoginDisplayAndWaitParams `json:"display_and_wait,omitzero"`
 	CookiesParams        *LoginCookiesParams        `json:"cookies,omitzero"`
 	ClientHTTPParams     *LoginClientHTTPParams     `json:"client_http,omitzero"`
+	ClientLANParams      *LoginClientLANParams      `json:"client_lan,omitzero"`
 	UserInputParams      *LoginUserInputParams      `json:"user_input,omitzero"`
 	WebAuthnParams       *LoginWebAuthnParams       `json:"webauthn,omitzero"`
 	CompleteParams       *LoginCompleteParams       `json:"complete,omitzero"`
@@ -243,6 +254,9 @@ func (ls *LoginStep) MarshalZerologObject(e *zerolog.Event) {
 	}
 	if ls.ClientHTTPParams != nil {
 		e.Object("client_http", ls.ClientHTTPParams)
+	}
+	if ls.ClientLANParams != nil {
+		e.Object("client_lan", ls.ClientLANParams)
 	}
 	if ls.UserInputParams != nil {
 		e.Any("user_input", ls.UserInputParams)
@@ -295,6 +309,30 @@ func (lchr *LoginClientHTTPResponse) IsValid() bool {
 		return true
 	}
 	return lchr.StatusCode >= 100 && lchr.StatusCode <= 599
+}
+
+type LoginClientLANParams struct {
+	RequestID string `json:"request_id"`
+	Action    string `json:"action"`
+	FirstPort uint16 `json:"first_port,omitempty"`
+	LastPort  uint16 `json:"last_port,omitempty"`
+	Data      []byte `json:"data,omitempty"`
+	TimeoutMS int    `json:"timeout_ms,omitempty"`
+}
+
+func (lclp *LoginClientLANParams) MarshalZerologObject(e *zerolog.Event) {
+	e.Str("request_id", lclp.RequestID).
+		Str("action", lclp.Action).
+		Uint16("first_port", lclp.FirstPort).
+		Uint16("last_port", lclp.LastPort).
+		Int("data_length", len(lclp.Data)).
+		Int("timeout_ms", lclp.TimeoutMS)
+}
+
+type LoginClientLANResponse struct {
+	Addresses []string `json:"addresses,omitempty"`
+	Port      uint16   `json:"port,omitempty"`
+	Error     string   `json:"error,omitempty"`
 }
 
 type LoginWebAuthnParams struct {

@@ -43,6 +43,7 @@ type stepManager struct {
 	reqCounter int
 
 	pendingHTTP   chan *bridgev2.LoginClientHTTPResponse
+	pendingLAN    chan *bridgev2.LoginClientLANResponse
 	cancelledHTTP string
 	stepCancel    context.CancelCauseFunc
 	stepResult    *stepExecutionResult
@@ -52,6 +53,14 @@ type stepManager struct {
 type stepExecutionResult struct {
 	step *bridgev2.LoginStep
 	err  error
+}
+
+func isClientRequestStep(stepType bridgev2.LoginStepType) bool {
+	return stepType == bridgev2.LoginStepTypeClientHTTP || stepType == bridgev2.LoginStepTypeClientLAN
+}
+
+func (sm *stepManager) hasPendingClientRequest() bool {
+	return sm.pendingHTTP != nil || sm.pendingLAN != nil
 }
 
 func (sm *stepManager) GetNext() (*bridgev2.LoginStep, error) {
@@ -193,6 +202,9 @@ func (prov *ProvisioningAPI) readClientCapabilities(w http.ResponseWriter, r *ht
 	clientCaps := req.ClientCapabilities
 	if r.URL.Query().Get("client_http") == "1" && !slices.Contains(clientCaps, bridgev2.ClientCapabilityHTTP) {
 		clientCaps = append(clientCaps, bridgev2.ClientCapabilityHTTP)
+	}
+	if r.URL.Query().Get("client_lan") == "1" && !slices.Contains(clientCaps, bridgev2.ClientCapabilityLAN) {
+		clientCaps = append(clientCaps, bridgev2.ClientCapabilityLAN)
 	}
 	if r.URL.Query().Get("client_websocket") == "2" && !slices.Contains(clientCaps, bridgev2.ClientCapabilityWebSocket) {
 		clientCaps = append(clientCaps, bridgev2.ClientCapabilityWebSocket)
@@ -362,6 +374,7 @@ func (prov *ProvisioningAPI) startLogin(w http.ResponseWriter, r *http.Request, 
 
 	var rt bridgev2.FingerprintingRoundTripper
 	var wsrt bridgev2.FingerprintingRoundTripper
+	var lan bridgev2.ClientLAN
 	if clientCaps.Has(bridgev2.ClientCapabilityHTTP) {
 		rt = provLogin
 	}
@@ -369,10 +382,14 @@ func (prov *ProvisioningAPI) startLogin(w http.ResponseWriter, r *http.Request, 
 		provLogin.websocketEnabled = true
 		wsrt = provLogin
 	}
+	if clientCaps.Has(bridgev2.ClientCapabilityLAN) {
+		lan = provLogin
+	}
 	go prov.executeStep(provLogin, provLogin.Ctx, "start", nil, nil, &bridgev2.LoginStartParams{
 		Override:           provLogin.Override,
 		HTTP:               rt,
 		WebSocketHTTP:      wsrt,
+		LAN:                lan,
 		ClientCapabilities: clientCaps,
 	}, nil)
 	select {
@@ -522,7 +539,7 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 			return sm.err
 		}
 		currentStep = sm.next
-		if currentStep.Type == bridgev2.LoginStepTypeClientHTTP {
+		if isClientRequestStep(currentStep.Type) {
 			if (sm.stepCancel != nil || sm.cancelling) && sm.stepResult != nil &&
 				sm.stepResult.step != nil && sm.stepResult.step.StepID == expectedID {
 				currentStep = sm.stepResult.step
@@ -555,7 +572,7 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 		}
 
 		if sm.cancelling {
-			if sm.next.Type == bridgev2.LoginStepTypeClientHTTP && sm.pendingHTTP != nil {
+			if isClientRequestStep(sm.next.Type) && sm.hasPendingClientRequest() {
 				currentStep = sm.next
 				return errReturnCurrentStep
 			}
@@ -567,6 +584,7 @@ func (prov *ProvisioningAPI) cancelLoginStep(
 			if sm.next != currentStep {
 				sm.cancelledHTTP = sm.next.StepID
 				sm.pendingHTTP = nil
+				sm.pendingLAN = nil
 				sm.prev = nil
 				sm.next = currentStep
 				if sm.wait == nil {
@@ -658,12 +676,12 @@ func (prov *ProvisioningAPI) doLoginStep(
 			return sm.err
 		}
 		currentStep = sm.next
-		if currentStep.Type == bridgev2.LoginStepTypeClientHTTP {
+		if isClientRequestStep(currentStep.Type) {
 			if sm.started && sm.stepResult != nil && sm.stepResult.step != nil &&
 				sm.stepResult.step.StepID == expectedID &&
 				sm.stepResult.step.Type == expectedType &&
 				(expectedTxnID == "" || sm.stepResult.step.TxnID == expectedTxnID) {
-				if sm.pendingHTTP != nil {
+				if sm.hasPendingClientRequest() {
 					log.Debug().
 						Str("step_id", expectedID).
 						Object("next_step", currentStep).
@@ -689,10 +707,10 @@ func (prov *ProvisioningAPI) doLoginStep(
 				Object("next_step", currentStep).
 				Msg("Login step requested previous ID, returning last response")
 			return errReturnCurrentStep
-		} else if currentStep.Type == bridgev2.LoginStepTypeClientHTTP && sm.started && sm.stepResult != nil &&
+		} else if isClientRequestStep(currentStep.Type) && sm.started && sm.stepResult != nil &&
 			sm.stepResult.step != nil && sm.stepResult.step.StepID == expectedID && sm.stepResult.step.Type == expectedType &&
 			(expectedTxnID == "" || sm.stepResult.step.TxnID == expectedTxnID) {
-			if sm.pendingHTTP != nil {
+			if sm.hasPendingClientRequest() {
 				log.Debug().
 					Str("executing_step_id", expectedID).
 					Object("next_step", currentStep).
