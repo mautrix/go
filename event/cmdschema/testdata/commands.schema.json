@@ -157,7 +157,7 @@
 					"$ref": "#/$defs/ExtensibleTextContainer",
 					"description": "Human-readable description of this parameter"
 				},
-				"fi.mau.default_value": {
+				"static_default_value": {
 					"description": "Default value for this parameter if not provided"
 				}
 			}

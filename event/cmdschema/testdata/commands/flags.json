@@ -26,7 +26,7 @@
 					"type": "boolean"
 				},
 				"optional": true,
-				"fi.mau.default_value": false
+				"static_default_value": false
 			}
 		],
 		"fi.mau.tail_parameter": "user"
