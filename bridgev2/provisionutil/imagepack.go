@@ -47,6 +47,10 @@ func actuallyImportImagePack(ctx context.Context, login *bridgev2.UserLogin, pac
 	}
 	resp, err := api.DownloadImagePack(ctx, packURL)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+			zerolog.Ctx(ctx).Debug().Err(err).Str("pack_url", packURL).Msg("Image pack download canceled")
+			return nil, ctx.Err()
+		}
 		zerolog.Ctx(ctx).Err(err).Str("pack_url", packURL).Msg("Failed to download image pack")
 		if !errors.Is(err, mautrix.MNotFound) {
 			login.TrackAnalytics("Image Pack Import Fail", map[string]any{})
@@ -77,6 +81,9 @@ func PreviewImagePack(ctx context.Context, login *bridgev2.UserLogin, packURL st
 func ImportImagePack(ctx context.Context, login *bridgev2.UserLogin, packURL string) (*RespImagePackSavedToRoom, error) {
 	spaceRoom, err := login.GetSpaceRoom(ctx)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+			return nil, ctx.Err()
+		}
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to get space room for user")
 		return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get space room for user"))
 	} else if spaceRoom == "" {
@@ -113,6 +120,10 @@ func ImportImagePack(ctx context.Context, login *bridgev2.UserLogin, packURL str
 		zerolog.Ctx(ctx).Trace().Str("state_key", stateKey).RawJSON("pack_data", content).Msg("Sending pack")
 		sendResp, err := login.Bridge.Bot.SendState(ctx, spaceRoom, event.StateImagePack, stateKey, &event.Content{VeryRaw: content}, time.Now())
 		if err != nil {
+			if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+				zerolog.Ctx(ctx).Debug().Err(err).Int("pack_idx", i).Msg("Image pack state send canceled")
+				return nil, ctx.Err()
+			}
 			zerolog.Ctx(ctx).Err(err).Int("pack_idx", i).Msg("Failed to send image pack state event to space")
 			return nil, fmt.Errorf("failed to send image pack state event #%d to space: %w", i+1, err)
 		}
