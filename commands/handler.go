@@ -9,8 +9,8 @@ package commands
 import (
 	"strings"
 
-	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/event/cmdschema"
+	"maunium.net/go/mautrix/event/extev"
 )
 
 type Handler[MetaType any] struct {
@@ -29,7 +29,7 @@ type Handler[MetaType any] struct {
 	PreFunc func(ce *Event[MetaType])
 
 	// Description is a short description of the command.
-	Description *event.ExtensibleTextContainer
+	Description *extev.TextContainer
 	// Parameters is a description of structured command parameters.
 	// If set, the StructuredArgs field of Event will be populated.
 	Parameters []*cmdschema.Parameter

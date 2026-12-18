@@ -17,16 +17,17 @@ import (
 	"go.mau.fi/util/ptr"
 
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/event/extev"
 	"maunium.net/go/mautrix/id"
 )
 
 type EventContent struct {
-	Command        string                         `json:"command"`
-	Aliases        []string                       `json:"aliases,omitempty"`
-	Parameters     []*Parameter                   `json:"parameters,omitempty"`
-	Description    *event.ExtensibleTextContainer `json:"description,omitzero"`
-	HideInvocation bool                           `json:"hide_invocation,omitzero"`
-	TailParam      string                         `json:"fi.mau.tail_parameter,omitempty"`
+	Command        string               `json:"command"`
+	Aliases        []string             `json:"aliases,omitempty"`
+	Parameters     []*Parameter         `json:"parameters,omitempty"`
+	Description    *extev.TextContainer `json:"description,omitzero"`
+	HideInvocation bool                 `json:"hide_invocation,omitzero"`
+	TailParam      string               `json:"fi.mau.tail_parameter,omitempty"`
 }
 
 func (ec *EventContent) Validate() error {

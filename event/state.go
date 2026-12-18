@@ -14,6 +14,7 @@ import (
 
 	"go.mau.fi/util/jsontime"
 
+	"maunium.net/go/mautrix/event/extev"
 	"maunium.net/go/mautrix/id"
 )
 
@@ -57,45 +58,19 @@ type TopicEventContent struct {
 // m.room.topic state event as described in [MSC3765].
 //
 // [MSC3765]: https://github.com/matrix-org/matrix-spec-proposals/pull/3765
-type ExtensibleTopic = ExtensibleTextContainer
+type ExtensibleTopic = extev.TextContainer
 
-type ExtensibleTextContainer struct {
-	Text []ExtensibleText `json:"m.text"`
-}
+// Deprecated: moved to extev package
+type (
+	ExtensibleTextContainer = extev.TextContainer
+	ExtensibleText          = extev.Text
+)
 
-func (c *ExtensibleTextContainer) Equals(description *ExtensibleTextContainer) bool {
-	if c == nil || description == nil {
-		return c == description
-	}
-	return slices.Equal(c.Text, description.Text)
-}
-
-func MakeExtensibleText(text string) *ExtensibleTextContainer {
-	return &ExtensibleTextContainer{
-		Text: []ExtensibleText{{
-			Body:     text,
-			MimeType: "text/plain",
-		}},
-	}
-}
-
-func MakeExtensibleFormattedText(plaintext, html string) *ExtensibleTextContainer {
-	return &ExtensibleTextContainer{
-		Text: []ExtensibleText{{
-			Body:     plaintext,
-			MimeType: "text/plain",
-		}, {
-			Body:     html,
-			MimeType: "text/html",
-		}},
-	}
-}
-
-// ExtensibleText represents the contents of an m.text field.
-type ExtensibleText struct {
-	MimeType string `json:"mimetype,omitempty"`
-	Body     string `json:"body"`
-}
+// Deprecated: moved to extev package
+var (
+	MakeExtensibleText          = extev.MakeText
+	MakeExtensibleFormattedText = extev.MakeFormattedText
+)
 
 // TombstoneEventContent represents the content of a m.room.tombstone state event.
 // https://spec.matrix.org/v1.2/client-server-api/#mroomtombstone

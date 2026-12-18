@@ -13,15 +13,15 @@ import (
 
 	"go.mau.fi/util/exslices"
 
-	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/event/extev"
 )
 
 type Parameter struct {
-	Key          string                         `json:"key"`
-	Schema       *ParameterSchema               `json:"schema"`
-	Optional     bool                           `json:"optional,omitzero"`
-	Description  *event.ExtensibleTextContainer `json:"description,omitzero"`
-	DefaultValue any                            `json:"static_default_value,omitzero"`
+	Key          string               `json:"key"`
+	Schema       *ParameterSchema     `json:"schema"`
+	Optional     bool                 `json:"optional,omitzero"`
+	Description  *extev.TextContainer `json:"description,omitzero"`
+	DefaultValue any                  `json:"static_default_value,omitzero"`
 }
 
 func (p *Parameter) Equals(other *Parameter) bool {

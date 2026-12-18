@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"maunium.net/go/mautrix/event/extev"
 	"maunium.net/go/mautrix/id"
 )
 
@@ -198,4 +199,4 @@ func (spec *PerMessageProfilesEventContent) Match(input string) (string, *Beeper
 	return input, nil
 }
 
-type ProfileAnnotationsEventContent map[id.UserID]ExtensibleTextContainer
+type ProfileAnnotationsEventContent map[id.UserID]extev.TextContainer

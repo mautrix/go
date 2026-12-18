@@ -21,6 +21,7 @@ import (
 	"go.mau.fi/util/jsonbytes"
 	"go.mau.fi/util/jsontime"
 
+	"maunium.net/go/mautrix/event/extev"
 	"maunium.net/go/mautrix/id"
 )
 
@@ -78,9 +79,9 @@ type BeeperRelatesTo struct {
 }
 
 type BeeperTranscriptionEventContent struct {
-	Text      []ExtensibleText `json:"m.text,omitempty"`
-	Model     string           `json:"com.beeper.transcription.model,omitempty"`
-	RelatesTo BeeperRelatesTo  `json:"com.beeper.relates_to"`
+	Text      []extev.Text    `json:"m.text,omitempty"`
+	Model     string          `json:"com.beeper.transcription.model,omitempty"`
+	RelatesTo BeeperRelatesTo `json:"com.beeper.relates_to"`
 }
 
 type BeeperViewLimitedMedia struct {

@@ -6,6 +6,10 @@
 
 package event
 
+import (
+	"maunium.net/go/mautrix/event/extev"
+)
+
 type PollResponse struct {
 	Answers []string `json:"answers"`
 }
@@ -31,9 +35,9 @@ func (content *PollResponseEventContent) SetRelatesTo(rel *RelatesTo) {
 }
 
 type MSC1767Message struct {
-	Text    string           `json:"org.matrix.msc1767.text,omitempty"`
-	HTML    string           `json:"org.matrix.msc1767.html,omitempty"`
-	Message []ExtensibleText `json:"org.matrix.msc1767.message,omitempty"`
+	Text    string       `json:"org.matrix.msc1767.text,omitempty"`
+	HTML    string       `json:"org.matrix.msc1767.html,omitempty"`
+	Message []extev.Text `json:"org.matrix.msc1767.message,omitempty"`
 }
 
 func (mm *MSC1767Message) GetText() string {
