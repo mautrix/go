@@ -119,6 +119,7 @@ func (prov *ProvisioningAPI) GetLoginClientWebSocket(w http.ResponseWriter, r *h
 	if login == nil {
 		return
 	}
+	defer login.trackRequest()()
 	login.streamsLock.Lock()
 	s := login.streams[r.PathValue("streamID")]
 	login.streamsLock.Unlock()

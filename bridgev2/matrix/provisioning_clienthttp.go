@@ -58,6 +58,7 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 	if login == nil {
 		return
 	}
+	defer login.trackRequest()()
 	// Bypass the size limit set in auth middleware, because the client HTTP response may be large.
 	body := http.MaxBytesReader(w, exerrors.Must(r.GetBody()), maxClientHTTPResponseSize)
 	var resp bridgev2.LoginClientHTTPResponse
