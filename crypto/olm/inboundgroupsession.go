@@ -32,6 +32,8 @@ type InboundGroupSession interface {
 	// ID returns a base64-encoded identifier for this session.
 	ID() id.SessionID
 
+	HasSameKey(other InboundGroupSession) bool
+
 	// FirstKnownIndex returns the first message index we know how to decrypt.
 	FirstKnownIndex() uint32
 
