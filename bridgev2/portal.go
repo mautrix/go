@@ -2731,10 +2731,6 @@ func (portal *Portal) handleMatrixRedaction(
 	})
 	deletingAPI, deleteOK := sender.Client.(RedactionHandlingNetworkAPI)
 	reactingAPI, reactOK := sender.Client.(ReactionHandlingNetworkAPI)
-	if !deleteOK && !reactOK {
-		log.Debug().Msg("Ignoring redaction without checking target as network connector doesn't implement RedactionHandlingNetworkAPI nor ReactionHandlingNetworkAPI")
-		return EventHandlingResultIgnored.WithMSSError(ErrRedactionsNotSupported)
-	}
 	var redactionTargetReaction *database.Reaction
 	redactionTargetMsg, err := portal.Bridge.DB.Message.GetPartByMXID(ctx, content.Redacts)
 	if err != nil {
@@ -2781,7 +2777,7 @@ func (portal *Portal) handleMatrixRedaction(
 		return EventHandlingResultFailed.WithMSSError(fmt.Errorf("redaction %w", ErrTargetMessagePending))
 	} else {
 		log.Debug().Msg("Redaction target message not found in database")
-		return EventHandlingResultIgnored.WithMSSError(fmt.Errorf("redaction %w", ErrTargetMessageNotFound))
+		return EventHandlingResultIgnored.WithMSS()
 	}
 	if err != nil {
 		log.Err(err).Msg("Failed to handle Matrix redaction")
