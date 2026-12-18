@@ -108,8 +108,8 @@ func TestMSC4391BotCommandEventContent_ParseInput(t *testing.T) {
 					if outputStr == "null" {
 						assert.Nil(t, output)
 					} else {
-						assert.Equal(t, ctd.Spec.Command, output.MSC4391BotCommand.Command)
-						assert.Equalf(t, outputStr, exbytes.UnsafeString(output.MSC4391BotCommand.Arguments), "Input: %s", test.Input)
+						assert.Equal(t, ctd.Spec.Command, output.Command)
+						assert.Equalf(t, outputStr, exbytes.UnsafeString(output.Arguments), "Input: %s", test.Input)
 					}
 				})
 			}

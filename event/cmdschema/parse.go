@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 
-	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 )
 
@@ -71,24 +70,24 @@ func parseQuoted(val string) (parsed, remaining string, quoted bool) {
 	return buf.String(), strings.TrimLeft(val, " "), true
 }
 
+type InputCustom[T any] struct {
+	Command   string `json:"command"`
+	Arguments T      `json:"arguments,omitempty"`
+}
+
+type Input = InputCustom[jsontext.Value]
+
 // ParseInput tries to parse the given text into a bot command event matching this command definition.
 //
 // If the prefix doesn't match, this will return a nil content and nil error.
 // If the prefix does match, some content is always returned, but there may still be an error if parsing failed.
-func (ec *EventContent) ParseInput(owner id.UserID, sigils []string, input string) (content *event.MessageEventContent, err error) {
+func (ec *EventContent) ParseInput(owner id.UserID, sigils []string, input string) (content *Input, err error) {
 	prefix := ec.parsePrefix(input, sigils, owner.String())
 	if prefix == "" {
 		return nil, nil
 	}
-	content = &event.MessageEventContent{
-		MsgType:  event.MsgText,
-		Body:     input,
-		Mentions: &event.Mentions{UserIDs: []id.UserID{owner}},
-		MSC4391BotCommand: &event.MSC4391BotCommandInput{
-			Command: ec.Command,
-		},
-	}
-	content.MSC4391BotCommand.Arguments, err = ec.ParseArguments(input[len(prefix):])
+	content = &Input{Command: ec.Command}
+	content.Arguments, err = ec.ParseArguments(input[len(prefix):])
 	return content, err
 }
 

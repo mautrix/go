@@ -14,6 +14,8 @@ import (
 	"reflect"
 
 	"go.mau.fi/util/exmaps"
+
+	"maunium.net/go/mautrix/event/cmdschema"
 )
 
 // TypeMap is a mapping from event type to the content struct type.
@@ -57,6 +59,9 @@ var TypeMap = map[Type]reflect.Type{
 	StateElementFunctionalMembers: reflect.TypeFor[ElementFunctionalMembersContent](),
 	StateBeeperRoomFeatures:       reflect.TypeFor[RoomFeatures](),
 	StateBeeperDisappearingTimer:  reflect.TypeFor[BeeperDisappearingTimer](),
+
+	StateMSC4391BotCommand:           reflect.TypeFor[cmdschema.EventContent](),
+	EventMSC4391BotCommandInvocation: reflect.TypeFor[MSC4391CommandInvokeContent](),
 
 	EventMessage:   reflect.TypeFor[MessageEventContent](),
 	EventSticker:   reflect.TypeFor[MessageEventContent](),

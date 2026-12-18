@@ -15,6 +15,7 @@ import (
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/event/cmdschema"
 )
 
 const ReactionCommandsKey = "fi.mau.reaction_commands"
@@ -78,7 +79,7 @@ func (proc *Processor[MetaType]) ParseReaction(ctx context.Context, evt *event.E
 	case string:
 		wrappedEvt = RawTextToEvent[MetaType](ctx, evt, typedCmd)
 	case map[string]any:
-		var input event.MSC4391BotCommandInput
+		var input cmdschema.Input
 		if marshaled, err := json.Marshal(typedCmd); err != nil {
 
 		} else if err = json.Unmarshal(marshaled, &input); err != nil {

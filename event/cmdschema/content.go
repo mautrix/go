@@ -10,13 +10,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/ptr"
 
-	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/event/extev"
 	"maunium.net/go/mautrix/id"
 )
@@ -73,8 +71,4 @@ func (ec *EventContent) Equals(other *EventContent) bool {
 		slices.EqualFunc(ec.Parameters, other.Parameters, (*Parameter).Equals) &&
 		ec.Description.Equals(other.Description) &&
 		ec.TailParam == other.TailParam
-}
-
-func init() {
-	event.TypeMap[event.StateMSC4391BotCommand] = reflect.TypeFor[EventContent]()
 }

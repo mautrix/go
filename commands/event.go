@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/event/cmdschema"
 	"maunium.net/go/mautrix/format"
 	"maunium.net/go/mautrix/id"
 )
@@ -88,7 +89,7 @@ func (proc *Processor[MetaType]) ParseEvent(ctx context.Context, evt *event.Even
 	return RawTextToEvent[MetaType](ctx, evt, text)
 }
 
-func StructuredCommandToEvent[MetaType any](ctx context.Context, evt *event.Event, content *event.MSC4391BotCommandInput) *Event[MetaType] {
+func StructuredCommandToEvent[MetaType any](ctx context.Context, evt *event.Event, content *cmdschema.Input) *Event[MetaType] {
 	commandParts := strings.Split(content.Command, " ")
 	return &Event[MetaType]{
 		Event: evt,
