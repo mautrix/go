@@ -4501,6 +4501,39 @@ func (cdp *childDeleteProxy) PostHandle(ctx context.Context, portal *Portal) { c
 
 func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLogin, evt RemoteChatDelete) EventHandlingResult {
 	log := zerolog.Ctx(ctx)
+	var hasOtherChildren bool
+	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() {
+		children, err := portal.Bridge.GetChildPortals(ctx, portal.PortalKey)
+		if err != nil {
+			log.Err(err).Msg("Failed to fetch children to delete")
+			return EventHandlingResultFailed.WithError(err)
+		}
+		if evt.DeleteOnlyForMe() {
+			children = slices.DeleteFunc(children, func(child *Portal) bool {
+				isOther := child.Receiver != "" && child.Receiver != source.ID
+				hasOtherChildren = hasOtherChildren || isOther
+				return isOther
+			})
+		}
+		log.Debug().
+			Int("portal_count", len(children)).
+			Msg("Deleting child portals before remote chat delete")
+		var wg sync.WaitGroup
+		wg.Add(len(children))
+		for _, child := range children {
+			child.queueEvent(ctx, &portalRemoteEvent{
+				evt: &childDeleteProxy{
+					RemoteChatDeleteWithChildren: childDeleter,
+					child:                        child.PortalKey,
+					done:                         wg.Done,
+				},
+				source:  source,
+				evtType: RemoteEventChatDelete,
+			})
+		}
+		wg.Wait()
+		log.Debug().Msg("Finished deleting child portals")
+	}
 	if portal.Receiver == "" && evt.DeleteOnlyForMe() {
 		ownUP, logins, err := portal.findOtherLogins(ctx, source)
 		if err != nil {
@@ -4537,42 +4570,9 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			}
 		}
 	}
-	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() {
-		children, err := portal.Bridge.GetChildPortals(ctx, portal.PortalKey)
-		if err != nil {
-			log.Err(err).Msg("Failed to fetch children to delete")
-			return EventHandlingResultFailed.WithError(err)
-		}
-		var hasOtherChildren bool
-		if evt.DeleteOnlyForMe() {
-			children = slices.DeleteFunc(children, func(child *Portal) bool {
-				isOther := child.Receiver != "" && child.Receiver != source.ID
-				hasOtherChildren = hasOtherChildren || isOther
-				return isOther
-			})
-		}
-		log.Debug().
-			Int("portal_count", len(children)).
-			Msg("Deleting child portals before remote chat delete")
-		var wg sync.WaitGroup
-		wg.Add(len(children))
-		for _, child := range children {
-			child.queueEvent(ctx, &portalRemoteEvent{
-				evt: &childDeleteProxy{
-					RemoteChatDeleteWithChildren: childDeleter,
-					child:                        child.PortalKey,
-					done:                         wg.Done,
-				},
-				source:  source,
-				evtType: RemoteEventChatDelete,
-			})
-		}
-		wg.Wait()
-		log.Debug().Msg("Finished deleting child portals")
-		if hasOtherChildren {
-			log.Debug().Msg("Not deleting portal with children owned by other logins")
-			return EventHandlingResultSuccess
-		}
+	if hasOtherChildren {
+		log.Debug().Msg("Not deleting portal with children owned by other logins")
+		return EventHandlingResultSuccess
 	}
 	err := portal.Delete(ctx)
 	if err != nil {
