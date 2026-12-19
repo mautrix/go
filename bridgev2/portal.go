@@ -4518,11 +4518,12 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		log.Debug().
 			Int("portal_count", len(children)).
 			Msg("Deleting child portals before remote chat delete")
-		var wg sync.WaitGroup
-		wg.Add(len(children))
-		for _, child := range children {
+		waits := make([]<-chan struct{}, len(children))
+		for i, child := range children {
+			doneCh := make(chan struct{})
 			var once sync.Once
-			done := func() { once.Do(wg.Done) }
+			done := func() { once.Do(func() { close(doneCh) }) }
+			waits[i] = doneCh
 			res := child.queueEvent(ctx, &portalRemoteEvent{
 				evt: &childDeleteProxy{
 					RemoteChatDeleteWithChildren: childDeleter,
@@ -4536,7 +4537,13 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 				done()
 			}
 		}
-		wg.Wait()
+		for i, child := range children {
+			select {
+			case <-waits[i]:
+			case <-child.deleted:
+			case <-portal.Bridge.BackgroundCtx.Done():
+			}
+		}
 		log.Debug().Msg("Finished deleting child portals")
 	}
 	if portal.Receiver == "" && evt.DeleteOnlyForMe() {
