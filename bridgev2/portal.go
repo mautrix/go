@@ -4537,14 +4537,16 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 				done()
 			}
 		}
-		var deletedChildTimeout <-chan time.Time
+		var deletedChildTimeout <-chan struct{}
 		for i, child := range children {
 			select {
 			case <-waits[i]:
 			case <-portal.Bridge.BackgroundCtx.Done():
 			case <-child.deleted:
 				if deletedChildTimeout == nil {
-					deletedChildTimeout = time.After(1 * time.Minute)
+					timeoutCtx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+					defer cancel()
+					deletedChildTimeout = timeoutCtx.Done()
 				}
 				select {
 				case <-waits[i]:
