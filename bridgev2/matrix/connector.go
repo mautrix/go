@@ -159,6 +159,7 @@ func (br *Connector) Init(bridge *bridgev2.Bridge) {
 		event.EventSticker,
 		event.EventUnstablePollStart,
 		event.EventUnstablePollResponse,
+		event.EventMSC4391BotCommandInvocation,
 		event.EventReaction,
 		event.EventRedaction,
 		event.StateMember,

@@ -742,6 +742,11 @@ type PollHandlingNetworkAPI interface {
 	HandleMatrixPollVote(ctx context.Context, msg *MatrixPollVote) (*MatrixMessageResponse, error)
 }
 
+type CommandHandlingNetworkAPI interface {
+	NetworkAPI
+	HandleMatrixCommandInvocation(ctx context.Context, msg *MatrixMessage) (*MatrixMessageResponse, error)
+}
+
 // ReactionHandlingNetworkAPI is an optional interface that network connectors can implement to handle message reactions.
 type ReactionHandlingNetworkAPI interface {
 	NetworkAPI
@@ -1618,8 +1623,9 @@ type MatrixEventBase[ContentType any] struct {
 
 type MatrixMessage struct {
 	MatrixEventBase[*event.MessageEventContent]
-	ThreadRoot *database.Message
-	ReplyTo    *database.Message
+	ThreadRoot  *database.Message
+	ReplyTo     *database.Message
+	ButtonPress *database.Message
 
 	pendingSaves []*outgoingMessage
 }

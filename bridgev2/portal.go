@@ -937,7 +937,9 @@ func (portal *Portal) handleMatrixEvent(ctx context.Context, sender *User, evt *
 	}
 
 	switch evt.Type {
-	case event.EventMessage, event.EventSticker, event.EventUnstablePollStart, event.EventUnstablePollResponse:
+	case event.EventMessage, event.EventSticker,
+		event.EventUnstablePollStart, event.EventUnstablePollResponse,
+		event.EventMSC4391BotCommandInvocation:
 		return portal.handleMatrixMessage(ctx, login, origSender, evt)
 	case event.EventReaction:
 		if origSender != nil {
@@ -1280,6 +1282,53 @@ func (portal *Portal) parseInputTransactionID(origSender *OrigSender, evt *event
 	return networkid.RawTransactionID(strings.TrimPrefix(evt.ID.String(), database.NetworkTxnMXIDPrefix))
 }
 
+func (portal *Portal) checkCommandInvocation(
+	ctx context.Context,
+	evtType event.Type,
+	content *event.MessageEventContent,
+) (*database.Message, *EventHandlingResult) {
+	if content == nil || (content.MSC4391BotCommand == nil && content.MSC4604ButtonPress == nil) {
+		if evtType == event.EventMSC4391BotCommandInvocation {
+			return nil, new(EventHandlingResultFailed.WithMSSError(fmt.Errorf("%w: no command invocation in content", ErrUnexpectedParsedContentType)))
+		}
+		return nil, nil
+	}
+	var isForUs bool
+	invalidContent := func(err error) (*database.Message, *EventHandlingResult) {
+		if isForUs {
+			return nil, new(EventHandlingResultFailed.WithMSSError(err))
+		} else if evtType == event.EventMSC4391BotCommandInvocation {
+			return nil, new(EventHandlingResultIgnored)
+		}
+		content.MSC4604ButtonPress = nil
+		content.MSC4391BotCommand = nil
+		return nil, nil
+	}
+	if content.Mentions == nil || len(content.Mentions.UserIDs) != 1 || content.MSC4391BotCommand == nil {
+		return invalidContent(nil)
+	}
+	targetUser := content.Mentions.UserIDs[0]
+	isForUs = targetUser == portal.Bridge.Bot.GetMXID() || portal.Bridge.IsGhostMXID(targetUser)
+
+	var buttonPress *database.Message
+	var err error
+	log := zerolog.Ctx(ctx)
+	if content.MSC4604ButtonPress != nil {
+		buttonPress, err = portal.Bridge.DB.Message.GetPartByMXID(ctx, content.MSC4604ButtonPress.EventID)
+		if err != nil {
+			log.Err(err).Msg("Failed to get button press target message from database")
+			return invalidContent(fmt.Errorf("%w: failed to get button press target message: %w", ErrDatabaseError, err))
+		} else if buttonPress == nil {
+			return invalidContent(ErrButtonPressTargetNotFound)
+		}
+		isForUs = isForUs || (buttonPress.IsDoublePuppeted && targetUser == buttonPress.SenderMXID)
+	}
+	if !isForUs {
+		return invalidContent(nil)
+	}
+	return buttonPress, nil
+}
+
 func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event) EventHandlingResult {
 	log := zerolog.Ctx(ctx)
 	var relatesTo *event.RelatesTo
@@ -1293,6 +1342,11 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 	} else if evt.Type == event.EventUnstablePollResponse {
 		pollResponseContent, ok = evt.Content.Parsed.(*event.PollResponseEventContent)
 		relatesTo = &pollResponseContent.RelatesTo
+	} else if evt.Type == event.EventMSC4391BotCommandInvocation {
+		var cmdContent *event.MSC4391CommandInvokeContent
+		cmdContent, ok = evt.Content.Parsed.(*event.MSC4391CommandInvokeContent)
+		msgContent = cmdContent.ToMessage()
+		relatesTo = cmdContent.RelatesTo
 	} else {
 		msgContent, ok = evt.Content.Parsed.(*event.MessageEventContent)
 		relatesTo = msgContent.RelatesTo
@@ -1314,6 +1368,9 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 		if msgContent == nil {
 			log.Warn().Msg("Ignoring edit of poll")
 			return EventHandlingResultFailed.WithMSSError(fmt.Errorf("%w of polls", ErrEditsNotSupported))
+		} else if msgContent.MSC4391BotCommand != nil || msgContent.MSC4604ButtonPress != nil {
+			log.Warn().Msg("Ignoring edit of command invocation")
+			return EventHandlingResultFailed.WithMSSError(fmt.Errorf("%w of command invocations", ErrEditsNotSupported))
 		}
 		return portal.handleMatrixEdit(ctx, sender, origSender, evt, msgContent, caps)
 	}
@@ -1344,8 +1401,18 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 			log.Debug().Msg("Ignoring poll event as network connector doesn't implement PollHandlingNetworkAPI")
 			return EventHandlingResultIgnored.WithMSSError(ErrPollsNotSupported)
 		}
+	} else {
+		return EventHandlingResultFailed.WithMSSError(fmt.Errorf("%w: nil content", ErrUnexpectedParsedContentType))
 	}
 
+	buttonPress, res := portal.checkCommandInvocation(ctx, evt.Type, msgContent)
+	if res != nil {
+		return *res
+	}
+	if msgContent != nil && msgContent.MSC4391BotCommand != nil && origSender != nil {
+		log.Debug().Msg("Ignoring command invocation from relayed user")
+		return EventHandlingResultIgnored.WithMSSError(ErrIgnoringButtonFromRelayedUser)
+	}
 	var threadRoot, replyTo, voteTo *database.Message
 	if evt.Type == event.EventUnstablePollResponse {
 		voteTo, err = portal.Bridge.DB.Message.GetPartByMXID(ctx, relatesTo.GetReferenceID())
@@ -1418,8 +1485,9 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 
 			InputTransactionID: portal.parseInputTransactionID(origSender, evt),
 		},
-		ThreadRoot: threadRoot,
-		ReplyTo:    replyTo,
+		ThreadRoot:  threadRoot,
+		ReplyTo:     replyTo,
+		ButtonPress: buttonPress,
 	}
 	if portal.Bridge.Config.DeduplicateMatrixMessages {
 		if part, err := portal.Bridge.DB.Message.GetPartByTxnID(ctx, portal.Receiver, evt.ID, wrappedMsgEvt.InputTransactionID); err != nil {
@@ -1442,7 +1510,15 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 
 	var resp *MatrixMessageResponse
 	if msgContent != nil {
-		resp, err = sender.Client.HandleMatrixMessage(ctx, wrappedMsgEvt)
+		if msgContent.MSC4391BotCommand != nil {
+			invoker, ok := sender.Client.(CommandHandlingNetworkAPI)
+			if !ok {
+				return EventHandlingResultIgnored.WithMSSError(ErrCommandsNotSupported)
+			}
+			resp, err = invoker.HandleMatrixCommandInvocation(ctx, wrappedMsgEvt)
+		} else {
+			resp, err = sender.Client.HandleMatrixMessage(ctx, wrappedMsgEvt)
+		}
 	} else if pollContent != nil {
 		resp, err = sender.Client.(PollHandlingNetworkAPI).HandleMatrixPollStart(ctx, &MatrixPollStart{
 			MatrixMessage: *wrappedMsgEvt,
@@ -1471,7 +1547,9 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 		portal.outgoingMessagesLock.Unlock()
 	} else {
 		if resp.DB == nil {
-			log.Error().Msg("Network connector didn't return a message to save")
+			if evt.Type != event.EventMSC4391BotCommandInvocation {
+				log.Error().Msg("Network connector didn't return a message to save")
+			}
 		} else {
 			if portal.Bridge.Config.OutgoingMessageReID {
 				message.MXID = portal.Bridge.Matrix.GenerateDeterministicEventID(portal.MXID, portal.PortalKey, message.ID, message.PartID)

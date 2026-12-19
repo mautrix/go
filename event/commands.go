@@ -23,6 +23,19 @@ type MSC4391CommandInvokeContent struct {
 	Mentions    *Mentions        `json:"m.mentions,omitzero"`
 }
 
+func (invoke *MSC4391CommandInvokeContent) ToMessage() *MessageEventContent {
+	if invoke == nil {
+		return nil
+	}
+	return &MessageEventContent{
+		MsgType:            MsgNotice,
+		RelatesTo:          invoke.RelatesTo,
+		Mentions:           invoke.Mentions,
+		MSC4391BotCommand:  invoke.BotCommand,
+		MSC4604ButtonPress: invoke.ButtonPress,
+	}
+}
+
 type ButtonPress struct {
 	EventID  id.EventID `json:"event_id"`
 	ButtonID string     `json:"button_id"`
