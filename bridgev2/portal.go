@@ -1663,6 +1663,32 @@ func (evt *MatrixMessage) RemovePending(txnID networkid.TransactionID) {
 	evt.Portal.outgoingMessagesLock.Unlock()
 }
 
+type AsyncMessageResponse struct{}
+
+// DoAsync runs a message handling task in the background.
+// It's only meant for things like command/button handling, which won't result in a real message.
+func (evt *MatrixMessage) DoAsync(ctx context.Context, task func(context.Context) (*AsyncMessageResponse, error)) (*MatrixMessageResponse, error) {
+	go func(ctx context.Context) {
+		defer func() {
+			v := recover()
+			if v != nil {
+				zerolog.Ctx(ctx).
+					Err(exerrors.RecoverToError(v)).
+					Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+					Msg("Async message handler panicked")
+				evt.Portal.sendErrorStatus(ctx, evt.Event, ErrPanicInEventHandler)
+			}
+		}()
+		_, err := task(ctx)
+		if err != nil {
+			evt.Portal.sendErrorStatus(ctx, evt.Event, err)
+		} else {
+			evt.Portal.sendSuccessStatus(ctx, evt.Event, 0, evt.Event.ID, nil)
+		}
+	}(zerolog.Ctx(ctx).WithContext(evt.Portal.backgroundCtx))
+	return &MatrixMessageResponse{Pending: true}, nil
+}
+
 func (evt *MatrixMessage) fillDBMessage(message *database.Message) *database.Message {
 	if message == nil {
 		message = &database.Message{}
