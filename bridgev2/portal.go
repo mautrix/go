@@ -1322,6 +1322,9 @@ func (portal *Portal) checkCommandInvocation(
 			return invalidContent(ErrButtonPressTargetNotFound)
 		}
 		isForUs = isForUs || (buttonPress.IsDoublePuppeted && targetUser == buttonPress.SenderMXID)
+		if buttonPress.Room != portal.PortalKey {
+			return invalidContent(fmt.Errorf("%w: button press target message is in a different portal", ErrButtonPressTargetNotFound))
+		}
 	}
 	if !isForUs {
 		return invalidContent(nil)
