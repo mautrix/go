@@ -4521,15 +4521,20 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		var wg sync.WaitGroup
 		wg.Add(len(children))
 		for _, child := range children {
-			child.queueEvent(ctx, &portalRemoteEvent{
+			var once sync.Once
+			done := func() { once.Do(wg.Done) }
+			res := child.queueEvent(ctx, &portalRemoteEvent{
 				evt: &childDeleteProxy{
 					RemoteChatDeleteWithChildren: childDeleter,
 					child:                        child.PortalKey,
-					done:                         wg.Done,
+					done:                         done,
 				},
 				source:  source,
 				evtType: RemoteEventChatDelete,
 			})
+			if !res.Queued {
+				done()
+			}
 		}
 		wg.Wait()
 		log.Debug().Msg("Finished deleting child portals")
