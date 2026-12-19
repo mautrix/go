@@ -4537,15 +4537,19 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 				done()
 			}
 		}
+		var deletedChildTimeout <-chan time.Time
 		for i, child := range children {
 			select {
 			case <-waits[i]:
 			case <-portal.Bridge.BackgroundCtx.Done():
 			case <-child.deleted:
+				if deletedChildTimeout == nil {
+					deletedChildTimeout = time.After(1 * time.Minute)
+				}
 				select {
 				case <-waits[i]:
 				case <-portal.Bridge.BackgroundCtx.Done():
-				case <-time.After(1 * time.Minute):
+				case <-deletedChildTimeout:
 					log.Warn().
 						Str("child_portal_id", string(child.ID)).
 						Msg("Child portal was deleted, but its delete handler didn't finish in time")
