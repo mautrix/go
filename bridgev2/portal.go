@@ -1444,22 +1444,33 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 	if msgContent != nil {
 		resp, err = sender.Client.HandleMatrixMessage(ctx, wrappedMsgEvt)
 	} else if pollContent != nil {
-		resp, err = sender.Client.(PollHandlingNetworkAPI).HandleMatrixPollStart(ctx, &MatrixPollStart{
+		pollEvt := &MatrixPollStart{
 			MatrixMessage: *wrappedMsgEvt,
 			Content:       pollContent,
-		})
+		}
+		resp, err = sender.Client.(PollHandlingNetworkAPI).HandleMatrixPollStart(ctx, pollEvt)
+		wrappedMsgEvt.pendingSaves = pollEvt.pendingSaves
 	} else if pollResponseContent != nil {
-		resp, err = sender.Client.(PollHandlingNetworkAPI).HandleMatrixPollVote(ctx, &MatrixPollVote{
+		voteEvt := &MatrixPollVote{
 			MatrixMessage: *wrappedMsgEvt,
 			VoteTo:        voteTo,
 			Content:       pollResponseContent,
-		})
+		}
+		resp, err = sender.Client.(PollHandlingNetworkAPI).HandleMatrixPollVote(ctx, voteEvt)
+		wrappedMsgEvt.pendingSaves = voteEvt.pendingSaves
 	} else {
 		log.Error().Msg("Failed to handle Matrix message: all contents are nil?")
 		return EventHandlingResultFailed.WithMSSError(fmt.Errorf("all contents are nil"))
 	}
 	if err != nil {
 		log.Err(err).Msg("Failed to handle Matrix message")
+		if WrapErrorInStatus(err).Status != event.MessageStatusPending {
+			portal.outgoingMessagesLock.Lock()
+			for _, save := range wrappedMsgEvt.pendingSaves {
+				save.timeouted = true
+			}
+			portal.outgoingMessagesLock.Unlock()
+		}
 		return EventHandlingResultFailed.WithMSSError(err)
 	}
 	message := wrappedMsgEvt.fillDBMessage(resp.DB)
