@@ -49,6 +49,7 @@ type portalRemoteEvent struct {
 	evt     RemoteEvent
 	source  *UserLogin
 	evtType RemoteEventType
+	done    func(EventHandlingResult)
 }
 
 type portalCreateEvent struct {
@@ -427,6 +428,12 @@ func (portal *Portal) eventLoop() {
 			if rawEvt == nil {
 				return
 			}
+			if portal.backgroundCtx.Err() != nil {
+				if pre, ok := rawEvt.(*portalRemoteEvent); ok && pre.done != nil {
+					pre.done(EventHandlingResultIgnored)
+				}
+				return
+			}
 			portal.eventIdx++
 			if portal.Bridge.Config.AsyncEvents {
 				go portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
@@ -600,10 +607,16 @@ func (portal *Portal) getEventCtxWithLog(rawEvt any, idx int) context.Context {
 func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCallback func(res EventHandlingResult)) {
 	log := zerolog.Ctx(ctx)
 	var res EventHandlingResult
+	if pre, ok := rawEvt.(*portalRemoteEvent); ok && pre.done != nil {
+		defer func() {
+			pre.done(res)
+		}()
+	}
 	defer func() {
 		doneCallback(res)
 		if v := recover(); v != nil {
 			err := exerrors.RecoverToError(v)
+			res = EventHandlingResultFailed.WithError(err)
 			stack := debug.Stack()
 			log.Err(err).
 				Bytes(zerolog.ErrorStackFieldName, stack).
@@ -4595,62 +4608,23 @@ func (portal *Portal) findOtherLogins(ctx context.Context, source *UserLogin) (o
 type childDeleteProxy struct {
 	RemoteChatDeleteWithChildren
 	child networkid.PortalKey
-	done  func()
 }
 
 func (cdp *childDeleteProxy) AddLogContext(c zerolog.Context) zerolog.Context {
 	return cdp.RemoteChatDeleteWithChildren.AddLogContext(c).Str("subaction", "delete children")
 }
-func (cdp *childDeleteProxy) GetPortalKey() networkid.PortalKey              { return cdp.child }
-func (cdp *childDeleteProxy) ShouldCreatePortal() bool                       { return false }
-func (cdp *childDeleteProxy) PreHandle(ctx context.Context, portal *Portal)  {}
-func (cdp *childDeleteProxy) PostHandle(ctx context.Context, portal *Portal) { cdp.done() }
+func (cdp *childDeleteProxy) GetPortalKey() networkid.PortalKey { return cdp.child }
+func (cdp *childDeleteProxy) ShouldCreatePortal() bool          { return false }
 
 func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLogin, evt RemoteChatDelete) EventHandlingResult {
 	log := zerolog.Ctx(ctx)
-	if portal.Receiver == "" && evt.DeleteOnlyForMe() {
-		ownUP, logins, err := portal.findOtherLogins(ctx, source)
-		if err != nil {
-			log.Err(err).Msg("Failed to check if portal has other logins")
-			return EventHandlingResultFailed.WithError(err)
-		}
-		if len(logins) > 0 {
-			log.Debug().Msg("Not deleting portal with other logins in remote chat delete event")
-			if ownUP != nil {
-				err = portal.Bridge.DB.UserPortal.Delete(ctx, ownUP)
-				if err != nil {
-					log.Err(err).Msg("Failed to delete own user portal row from database")
-				} else {
-					log.Debug().Msg("Deleted own user portal row from database")
-				}
-			}
-			if portal.MXID == "" {
-				return EventHandlingResultSuccess
-			}
-			_, err = portal.sendStateWithIntentOrBot(
-				ctx,
-				source.User.DoublePuppet(ctx),
-				event.StateMember,
-				source.UserMXID.String(),
-				&event.Content{Parsed: &event.MemberEventContent{Membership: event.MembershipLeave}},
-				getEventTS(evt),
-			)
-			if err != nil {
-				log.Err(err).Msg("Failed to send leave state event for user after remote chat delete")
-				return EventHandlingResultFailed.WithError(err)
-			} else {
-				log.Debug().Msg("Sent leave state event for user after remote chat delete")
-				return EventHandlingResultSuccess
-			}
-		}
-	}
+	var hasOtherChildren bool
 	if childDeleter, ok := evt.(RemoteChatDeleteWithChildren); ok && childDeleter.DeleteChildren() {
 		children, err := portal.Bridge.GetChildPortals(ctx, portal.PortalKey)
 		if err != nil {
 			log.Err(err).Msg("Failed to fetch children to delete")
 			return EventHandlingResultFailed.WithError(err)
 		}
-		var hasOtherChildren bool
 		if evt.DeleteOnlyForMe() {
 			children = slices.DeleteFunc(children, func(child *Portal) bool {
 				isOther := child.Receiver != "" && child.Receiver != source.ID
@@ -4661,25 +4635,118 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		log.Debug().
 			Int("portal_count", len(children)).
 			Msg("Deleting child portals before remote chat delete")
-		var wg sync.WaitGroup
-		wg.Add(len(children))
-		for _, child := range children {
-			child.queueEvent(ctx, &portalRemoteEvent{
+		type childDeleteWait struct {
+			portal *Portal
+			doneCh chan struct{}
+			res    EventHandlingResult
+		}
+		waits := make([]childDeleteWait, len(children))
+		for i, child := range children {
+			waits[i] = childDeleteWait{
+				portal: child,
+				doneCh: make(chan struct{}),
+			}
+			var once sync.Once
+			done := func(res EventHandlingResult) {
+				once.Do(func() {
+					waits[i].res = res
+					close(waits[i].doneCh)
+				})
+			}
+			res := child.queueEvent(ctx, &portalRemoteEvent{
 				evt: &childDeleteProxy{
 					RemoteChatDeleteWithChildren: childDeleter,
 					child:                        child.PortalKey,
-					done:                         wg.Done,
 				},
 				source:  source,
 				evtType: RemoteEventChatDelete,
+				done:    done,
 			})
+			if !res.Queued {
+				done(res)
+			}
 		}
-		wg.Wait()
+		for i := range waits {
+			select {
+			case <-waits[i].doneCh:
+			case <-portal.Bridge.BackgroundCtx.Done():
+				return EventHandlingResultFailed.WithError(portal.Bridge.BackgroundCtx.Err())
+			}
+		}
+		for i := range waits {
+			if waits[i].portal.backgroundCtx.Err() == nil {
+				if waits[i].res.Error != nil {
+					return EventHandlingResultFailed.WithError(waits[i].res.Error)
+				}
+				if waits[i].res.Ignored {
+					return EventHandlingResultIgnored
+				}
+				if evt.DeleteOnlyForMe() {
+					hasOtherChildren = true
+				}
+			}
+		}
+		if evt.DeleteOnlyForMe() && !hasOtherChildren {
+			remaining, err := portal.Bridge.DB.Portal.GetChildren(ctx, portal.PortalKey)
+			if err != nil {
+				log.Err(err).Msg("Failed to check remaining child portals")
+				return EventHandlingResultFailed.WithError(err)
+			}
+			hasOtherChildren = len(remaining) > 0
+		}
 		log.Debug().Msg("Finished deleting child portals")
-		if hasOtherChildren {
-			log.Debug().Msg("Not deleting portal with children owned by other logins")
+	}
+	if portal.Receiver == "" && evt.DeleteOnlyForMe() {
+		ownUP, logins, err := portal.findOtherLogins(ctx, source)
+		if err != nil {
+			log.Err(err).Msg("Failed to check if portal has other logins")
+			return EventHandlingResultFailed.WithError(err)
+		}
+		otherRelay := portal.Relay != nil && portal.Relay.ID != source.ID
+		if len(logins) > 0 || otherRelay || hasOtherChildren {
+			log.Debug().
+				Int("other_login_count", len(logins)).
+				Bool("has_other_relay", otherRelay).
+				Bool("has_other_children", hasOtherChildren).
+				Msg("Not deleting portal in remote chat delete event")
+			if ownUP != nil {
+				err = portal.Bridge.DB.UserPortal.Delete(ctx, ownUP)
+				if err != nil {
+					log.Err(err).Msg("Failed to delete own user portal row from database")
+				} else {
+					log.Debug().Msg("Deleted own user portal row from database")
+				}
+				source.inPortalCache.Remove(portal.PortalKey)
+				sameUserHasOtherLogin := false
+				for _, up := range logins {
+					if up.UserMXID == source.UserMXID {
+						sameUserHasOtherLogin = true
+						break
+					}
+				}
+				if portal.MXID == "" || sameUserHasOtherLogin {
+					return EventHandlingResultSuccess
+				}
+				_, err = portal.sendStateWithIntentOrBot(
+					ctx,
+					source.User.DoublePuppet(ctx),
+					event.StateMember,
+					source.UserMXID.String(),
+					&event.Content{Parsed: &event.MemberEventContent{Membership: event.MembershipLeave}},
+					getEventTS(evt),
+				)
+				if err != nil {
+					log.Err(err).Msg("Failed to send leave state event for user after remote chat delete")
+					return EventHandlingResultFailed.WithError(err)
+				}
+				log.Debug().Msg("Sent leave state event for user after remote chat delete")
+			}
 			return EventHandlingResultSuccess
 		}
+	}
+	if hasOtherChildren {
+		log.Debug().Msg("Not deleting portal with remaining children")
+		return EventHandlingResultSuccess
 	}
 	err := portal.Delete(ctx)
 	if err != nil {
@@ -6385,6 +6452,11 @@ func (portal *Portal) unlockedDeleteCache() {
 		portal.eventsSendLock.Lock()
 		close(portal.events)
 		portal.eventsSendLock.Unlock()
+		for rawEvt := range portal.events {
+			if pre, ok := rawEvt.(*portalRemoteEvent); ok && pre.done != nil {
+				pre.done(EventHandlingResultIgnored)
+			}
+		}
 	}
 }
 
