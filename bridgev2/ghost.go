@@ -383,7 +383,9 @@ func (ghost *Ghost) pushProfileChanges(ctx context.Context, nameChanged, avatarC
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to set profile")
 		} else {
 			ghost.NameSet = true
-			ghost.AvatarSet = true
+			if avatarChanged {
+				ghost.AvatarSet = true
+			}
 			ghost.ContactInfoSet = true
 		}
 	} else {
