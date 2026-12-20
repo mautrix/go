@@ -177,14 +177,17 @@ func (ghost *Ghost) prepareAvatar(ctx context.Context, avatar *Avatar) (changed,
 	if ghost.AvatarID == avatar.ID && (avatar.Remove || ghost.AvatarMXC != "") && ghost.AvatarSet {
 		return false, false
 	}
-	ghost.AvatarID = avatar.ID
 	if !avatar.Remove {
 		newMXC, newHash, err := avatar.Reupload(ctx, ghost.Intent, ghost.AvatarHash, ghost.AvatarMXC)
 		if err != nil {
+			if ghost.AvatarMXC == "" {
+				ghost.AvatarID = avatar.ID
+			}
 			ghost.AvatarSet = false
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to reupload avatar")
 			return true, false
 		} else if newHash == ghost.AvatarHash && ghost.AvatarMXC != "" && ghost.AvatarSet {
+			ghost.AvatarID = avatar.ID
 			return true, false
 		}
 		ghost.AvatarHash = newHash
@@ -192,6 +195,7 @@ func (ghost *Ghost) prepareAvatar(ctx context.Context, avatar *Avatar) (changed,
 	} else {
 		ghost.AvatarMXC = ""
 	}
+	ghost.AvatarID = avatar.ID
 	ghost.AvatarSet = false
 	return true, true
 }
