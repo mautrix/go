@@ -4717,30 +4717,38 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 					log.Debug().Msg("Deleted own user portal row from database")
 				}
 				source.inPortalCache.Remove(portal.PortalKey)
-				sameUserHasOtherLogin := false
-				for _, up := range logins {
-					if up.UserMXID == source.UserMXID {
-						sameUserHasOtherLogin = true
-						break
-					}
+			}
+			sameUserHasOtherLogin := false
+			for _, up := range logins {
+				if up.UserMXID == source.UserMXID {
+					sameUserHasOtherLogin = true
+					break
 				}
-				if portal.MXID == "" || sameUserHasOtherLogin {
+			}
+			if portal.MXID == "" || sameUserHasOtherLogin {
+				return EventHandlingResultSuccess
+			}
+			if ownUP == nil {
+				member, err := portal.Bridge.Matrix.GetMemberInfo(ctx, portal.MXID, source.UserMXID)
+				if err != nil {
+					log.Warn().Err(err).Msg("Failed to check user membership before sending leave")
+				} else if member == nil || !member.Membership.IsInviteOrJoin() {
 					return EventHandlingResultSuccess
 				}
-				_, err = portal.sendStateWithIntentOrBot(
-					ctx,
-					source.User.DoublePuppet(ctx),
-					event.StateMember,
-					source.UserMXID.String(),
-					&event.Content{Parsed: &event.MemberEventContent{Membership: event.MembershipLeave}},
-					getEventTS(evt),
-				)
-				if err != nil {
-					log.Err(err).Msg("Failed to send leave state event for user after remote chat delete")
-					return EventHandlingResultFailed.WithError(err)
-				}
-				log.Debug().Msg("Sent leave state event for user after remote chat delete")
 			}
+			_, err = portal.sendStateWithIntentOrBot(
+				ctx,
+				source.User.DoublePuppet(ctx),
+				event.StateMember,
+				source.UserMXID.String(),
+				&event.Content{Parsed: &event.MemberEventContent{Membership: event.MembershipLeave}},
+				getEventTS(evt),
+			)
+			if err != nil {
+				log.Err(err).Msg("Failed to send leave state event for user after remote chat delete")
+				return EventHandlingResultFailed.WithError(err)
+			}
+			log.Debug().Msg("Sent leave state event for user after remote chat delete")
 			return EventHandlingResultSuccess
 		}
 	}
