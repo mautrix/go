@@ -124,7 +124,7 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 		return
 	} else if err != nil {
 		log.Err(err).Msg("Client HTTP step rejected in pre-validation")
-		respondWithLoginError(w, err, "Internal error in login step validation")
+		respondWithLoginError(r.Context(), w, err, "Internal error in login step validation")
 		return
 	}
 	select {
@@ -145,7 +145,7 @@ func (prov *ProvisioningAPI) PostLoginClientHTTP(w http.ResponseWriter, r *http.
 	// error, then we already deleted the login session, which canceled the context.
 	if err != nil {
 		log.Err(err).Str("req_id", reqID).Msg("Client HTTP step failed")
-		respondWithLoginError(w, err, "Internal error in login step")
+		respondWithLoginError(r.Context(), w, err, "Internal error in login step")
 	} else if login.Ctx.Err() != nil && nextStep != nil && nextStep.Type != bridgev2.LoginStepTypeComplete {
 		if errors.Is(login.Ctx.Err(), context.DeadlineExceeded) {
 			bridgev2.ErrLoginTimedOut.Write(w)

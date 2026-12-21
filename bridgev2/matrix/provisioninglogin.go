@@ -222,7 +222,7 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 	login, err := prov.net.CreateLogin(r.Context(), user, r.PathValue("flowID"))
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to create login process")
-		respondWithLoginError(w, err, "Internal error creating login process")
+		respondWithLoginError(r.Context(), w, err, "Internal error creating login process")
 		return
 	}
 	provLogin := newProvLogin(prov, user, login, clientCaps, overrideLogin, "")
@@ -252,7 +252,7 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 	process, err := challengeable.Challenge(r.Context())
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to create challenge process")
-		respondWithLoginError(w, err, "Internal error creating challenge process")
+		respondWithLoginError(r.Context(), w, err, "Internal error creating challenge process")
 		return
 	} else if process == nil {
 		ErrNoPendingChallenge.Write(w)
@@ -302,7 +302,7 @@ func (prov *ProvisioningAPI) respondWithExistingChallenge(w http.ResponseWriter,
 	}
 	nextStep, err := login.step.GetNext()
 	if err != nil {
-		respondWithLoginError(w, err, "Internal error in challenge process")
+		respondWithLoginError(r.Context(), w, err, "Internal error in challenge process")
 		return
 	}
 	zerolog.Ctx(r.Context()).Info().
@@ -384,7 +384,7 @@ func (prov *ProvisioningAPI) startLogin(w http.ResponseWriter, r *http.Request, 
 	firstStep, err := provLogin.step.GetNext()
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to start login")
-		respondWithLoginError(w, err, "Internal error starting login")
+		respondWithLoginError(r.Context(), w, err, "Internal error starting login")
 		return
 	}
 	zerolog.Ctx(r.Context()).Info().
@@ -407,7 +407,7 @@ func (prov *ProvisioningAPI) getLogin(w http.ResponseWriter, r *http.Request, al
 		return login
 	} else if allowCompleted && login == nil && completedLogin != nil && completedLogin.userID == prov.GetUser(r).MXID {
 		if completedLogin.err != nil {
-			respondWithLoginError(w, completedLogin.err, "Internal error in login step")
+			respondWithLoginError(r.Context(), w, completedLogin.err, "Internal error in login step")
 			return nil
 		}
 		writeLoginStep(w, r, loginID, &bridgev2.LoginStep{
@@ -474,7 +474,7 @@ func (prov *ProvisioningAPI) PostLoginStep(w http.ResponseWriter, r *http.Reques
 	resp, err := prov.doLoginStep(r.Context(), login, stepType, stepID, txnID, params, rawParams)
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to complete login step")
-		respondWithLoginError(w, err, "Internal error in login step")
+		respondWithLoginError(r.Context(), w, err, "Internal error in login step")
 	} else {
 		writeLoginStep(w, r, login.ID, resp)
 	}
@@ -498,7 +498,7 @@ func (prov *ProvisioningAPI) PostLoginStepCancel(w http.ResponseWriter, r *http.
 	nextStep, err := prov.cancelLoginStep(r.Context(), login, r.PathValue("stepID"), r.URL.Query().Get("txn_id"))
 	if err != nil {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to cancel login step")
-		respondWithLoginError(w, err, "Internal error cancelling login step")
+		respondWithLoginError(r.Context(), w, err, "Internal error cancelling login step")
 	} else {
 		writeLoginStep(w, r, login.ID, nextStep)
 	}
