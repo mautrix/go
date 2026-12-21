@@ -124,6 +124,11 @@ type MatrixConnectorWithURLPreviews interface {
 	GetURLPreview(ctx context.Context, url string) (*event.LinkPreview, error)
 }
 
+type MatrixConnectorWithExistingRoomLookup interface {
+	MatrixConnector
+	FindExistingDeterministicRoomID(ctx context.Context, portalKeys []networkid.PortalKey) (id.RoomID, error)
+}
+
 type MatrixConnectorWithPostRoomBridgeHandling interface {
 	MatrixConnector
 	HandleNewlyBridgedRoom(ctx context.Context, roomID id.RoomID) error
