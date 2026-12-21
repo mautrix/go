@@ -161,6 +161,10 @@ func (re RespError) WithInternalError(err error) RespError {
 	return RespError(mautrix.RespError(re).WithInternalError(err))
 }
 
+func (e RespError) Unwrap() error {
+	return mautrix.RespError(e).Unwrap()
+}
+
 func (re RespError) WithLoginErrorKind(kind mautrix.LoginErrorKind) RespError {
 	return RespError(mautrix.RespError(re).WithLoginErrorKind(kind))
 }

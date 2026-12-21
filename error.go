@@ -172,6 +172,8 @@ type RespError struct {
 	LoginErrorKind LoginErrorKind
 	OAuth          bool
 	InternalError  string
+
+	realInternalError error
 }
 
 // LoginErrorKind classifies the cause of a bridge login failure, so that clients and analytics can tell
@@ -284,8 +286,13 @@ func (e RespError) WithLoginErrorKind(kind LoginErrorKind) RespError {
 }
 
 func (e RespError) WithInternalError(err error) RespError {
+	e.realInternalError = err
 	e.InternalError = err.Error()
 	return e
+}
+
+func (e RespError) Unwrap() error {
+	return e.realInternalError
 }
 
 func (e RespError) WithExtraData(extraData map[string]any) RespError {
