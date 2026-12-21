@@ -123,14 +123,14 @@ func CreateGroup(ctx context.Context, login *bridgev2.UserLogin, params *bridgev
 		resp.Portal, err = login.Bridge.GetPortalByKey(ctx, resp.PortalKey)
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to get portal")
-			return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get portal"))
+			return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get portal")).WithInternalError(err)
 		}
 	}
 	if resp.Portal.MXID == "" {
 		err = resp.Portal.CreateMatrixRoom(ctx, login, resp.PortalInfo)
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to create portal room")
-			return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to create portal room"))
+			return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to create portal room")).WithInternalError(err)
 		}
 	}
 	for key, fp := range resp.FailedParticipants {

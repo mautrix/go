@@ -27,20 +27,20 @@ func FetchPollResults(ctx context.Context, login *bridgev2.UserLogin, mxid id.Ev
 	}
 	msg, err := login.Bridge.DB.Message.GetPartByMXID(ctx, mxid)
 	if err != nil {
-		return nil, err
+		return nil, mautrix.MUnknown.WithMessage("Failed to get message from database").WithInternalError(err)
 	} else if msg == nil || (msg.Room.Receiver != "" && msg.Room.Receiver != login.ID) {
 		return nil, bridgev2.RespError(mautrix.MNotFound.WithMessage("Message not found"))
 	} else if msg.Room.Receiver == "" {
 		up, err := login.Bridge.DB.UserPortal.Get(ctx, login.UserLogin, msg.Room)
 		if err != nil {
-			return nil, err
+			return nil, mautrix.MUnknown.WithMessage("Failed to get user portal row from database").WithInternalError(err)
 		} else if up == nil {
 			return nil, bridgev2.RespError(mautrix.MNotFound.WithMessage("Message not found"))
 		}
 	}
 	portal, err := login.Bridge.GetExistingPortalByKey(ctx, msg.Room)
 	if err != nil {
-		return nil, err
+		return nil, mautrix.MUnknown.WithMessage("Failed to get portal from database").WithInternalError(err)
 	} else if portal == nil || portal.MXID == "" {
 		return nil, bridgev2.RespError(mautrix.MNotFound.WithMessage("Room not found"))
 	}

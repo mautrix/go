@@ -109,7 +109,7 @@ func ResolveIdentifier(
 			resp.Chat.Portal, err = login.Bridge.GetPortalByKey(ctx, resp.Chat.PortalKey)
 			if err != nil {
 				zerolog.Ctx(ctx).Err(err).Msg("Failed to get portal")
-				return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get portal"))
+				return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get portal")).WithInternalError(err)
 			}
 		}
 		resp.Chat.Portal.CleanupOrphanedDM(ctx, login.UserMXID)
@@ -118,7 +118,7 @@ func ResolveIdentifier(
 			err := resp.Chat.Portal.CreateMatrixRoom(ctx, login, resp.Chat.PortalInfo)
 			if err != nil {
 				zerolog.Ctx(ctx).Err(err).Msg("Failed to create portal room")
-				return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to create portal room"))
+				return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to create portal room")).WithInternalError(err)
 			}
 		}
 		apiResp.Portal = resp.Chat.Portal

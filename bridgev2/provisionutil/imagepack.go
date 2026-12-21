@@ -48,7 +48,7 @@ func actuallyImportImagePack(ctx context.Context, login *bridgev2.UserLogin, pac
 	resp, err := api.DownloadImagePack(ctx, packURL)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Str("pack_url", packURL).Msg("Failed to download image pack")
-		if !errors.Is(err, mautrix.MNotFound) {
+		if !errors.Is(err, mautrix.MNotFound) && ctx.Err() == nil {
 			login.TrackAnalytics("Image Pack Import Fail", map[string]any{})
 		}
 		return nil, err
@@ -78,7 +78,7 @@ func ImportImagePack(ctx context.Context, login *bridgev2.UserLogin, packURL str
 	spaceRoom, err := login.GetSpaceRoom(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to get space room for user")
-		return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get space room for user"))
+		return nil, bridgev2.RespError(mautrix.MUnknown.WithMessage("Failed to get space room for user")).WithInternalError(err)
 	} else if spaceRoom == "" {
 		// Small hack to allow importing emojis on Slack where there's a shared team space portal
 		// instead of individual personal filtering spaces.
