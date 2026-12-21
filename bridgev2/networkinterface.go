@@ -1118,7 +1118,8 @@ type MatrixMembershipChange struct {
 }
 
 type MatrixMembershipResult struct {
-	RedirectTo networkid.UserID
+	RedirectTo    networkid.UserID
+	SkipStateEcho bool
 }
 
 type ProfileUpdateParams struct {

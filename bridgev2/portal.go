@@ -2450,7 +2450,7 @@ func (portal *Portal) handleMatrixMembership(
 			nil,
 		)
 	}
-	return EventHandlingResultSuccess.WithMSS().WithSkipStateEcho(didRedirectInvite)
+	return EventHandlingResultSuccess.WithMSS().WithSkipStateEcho(didRedirectInvite || (res != nil && res.SkipStateEcho))
 }
 
 func makePLChange(old, new int, newIsSet bool) *SinglePowerLevelChange {
