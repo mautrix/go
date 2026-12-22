@@ -415,7 +415,7 @@ type cookieLoginCommandState struct {
 func (clcs *cookieLoginCommandState) prompt(ce *Event) {
 	var suffix string
 	if clcs.Data.JSRequired {
-		suffix = "\n\nNote: This login step requires executing additional JS manually. Choosing another login method is recommended."
+		suffix = "\n\nNote: This login step requires executing additional JS manually. Choosing another login method or using mautrix-manager is recommended."
 	}
 	ce.Reply("Login URL: <%s>%s", clcs.Data.URL, suffix)
 	StoreCommandState(ce.User, &CommandState{
