@@ -3705,7 +3705,7 @@ func (portal *Portal) handleRemoteEdit(ctx context.Context, source *UserLogin, e
 			return EventHandlingResultFailed.WithError(err)
 		}
 	}
-	if existing == nil {
+	if len(existing) == 0 || existing[0].Room != portal.PortalKey {
 		log.Warn().Msg("Edit target message not found")
 		return EventHandlingResultIgnored
 	}
@@ -3955,11 +3955,12 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 	if err != nil {
 		log.Err(err).Msg("Failed to get target message for reaction")
 		return EventHandlingResultFailed.WithError(err)
-	} else if targetMessage == nil {
+	} else if targetMessage == nil || targetMessage.Room != portal.PortalKey {
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
 		return EventHandlingResultIgnored
 	} else if targetMessage.HasFakeMXID() {
+		log.Debug().Msg("Target message for reaction has fake mxid")
 		return EventHandlingResultIgnored
 	}
 	var existingReactions []*database.Reaction
@@ -4097,11 +4098,12 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 	if err != nil {
 		log.Err(err).Msg("Failed to get target message for reaction")
 		return EventHandlingResultFailed.WithError(err)
-	} else if targetMessage == nil {
+	} else if targetMessage == nil || targetMessage.Room != portal.PortalKey {
 		// TODO use deterministic event ID as target if applicable?
 		log.Warn().Msg("Target message for reaction not found")
 		return EventHandlingResultIgnored
 	} else if targetMessage.HasFakeMXID() {
+		log.Debug().Msg("Target message for reaction has fake mxid")
 		return EventHandlingResultIgnored
 	}
 	emoji, emojiID := evt.GetReactionEmoji()
@@ -4226,7 +4228,7 @@ func (portal *Portal) handleRemoteReactionRemove(ctx context.Context, source *Us
 	if err != nil {
 		log.Err(err).Msg("Failed to get target reaction for removal")
 		return EventHandlingResultFailed.WithError(err)
-	} else if targetReaction == nil {
+	} else if targetReaction == nil || targetReaction.Room != portal.PortalKey {
 		log.Warn().Msg("Target reaction not found")
 		return EventHandlingResultIgnored
 	}
@@ -4264,7 +4266,7 @@ func (portal *Portal) handleRemoteMessageRemove(ctx context.Context, source *Use
 	if err != nil {
 		log.Err(err).Msg("Failed to get target message for removal")
 		return EventHandlingResultFailed.WithError(err)
-	} else if len(targetParts) == 0 {
+	} else if len(targetParts) == 0 || targetParts[0].Room != portal.PortalKey {
 		log.Debug().Msg("Target message not found")
 		return EventHandlingResultIgnored
 	}
@@ -4356,9 +4358,10 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 			log.Err(err).Str("last_target_id", string(lastTargetID)).
 				Msg("Failed to get last target message for read receipt")
 			return EventHandlingResultFailed.WithError(err)
-		} else if lastTarget == nil {
+		} else if lastTarget == nil || lastTarget.Room != portal.PortalKey {
 			log.Debug().Str("last_target_id", string(lastTargetID)).
 				Msg("Last target message not found")
+			lastTarget = nil
 		} else if lastTarget.HasFakeMXID() {
 			log.Debug().Str("last_target_id", string(lastTargetID)).
 				Msg("Last target message is fake")
@@ -4375,7 +4378,8 @@ func (portal *Portal) handleRemoteReadReceipt(ctx context.Context, source *UserL
 				log.Err(err).Str("target_id", string(targetID)).
 					Msg("Failed to get target message for read receipt")
 				return EventHandlingResultFailed.WithError(err)
-			} else if target != nil && !target.HasFakeMXID() && (lastTarget == nil || target.Timestamp.After(lastTarget.Timestamp)) {
+			} else if target != nil && !target.HasFakeMXID() && target.Room == portal.PortalKey &&
+				(lastTarget == nil || target.Timestamp.After(lastTarget.Timestamp)) {
 				lastTarget = target
 			}
 		}
@@ -4498,7 +4502,7 @@ func (portal *Portal) handleRemoteDeliveryReceipt(ctx context.Context, source *U
 		if err != nil {
 			log.Err(err).Str("target_id", string(target)).Msg("Failed to get target message for delivery receipt")
 			return EventHandlingResultFailed.WithError(err)
-		} else if len(targetParts) == 0 {
+		} else if len(targetParts) == 0 || targetParts[0].Room != portal.PortalKey {
 			continue
 		} else if _, sentByGhost := portal.Bridge.Matrix.ParseGhostMXID(targetParts[0].SenderMXID); sentByGhost {
 			continue
