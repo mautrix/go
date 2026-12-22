@@ -2720,40 +2720,53 @@ func (cli *Client) TurnServer(ctx context.Context) (resp *RespTurnServer, err er
 	return
 }
 
+// RTCTransports returns the MatrixRTC transports the homeserver supports, preferring the stable endpoint.
+// The response always has both Transports and RTCTransports filled, whichever endpoint was used.
 func (cli *Client) RTCTransports(ctx context.Context) (resp *RespRTCTransports, err error) {
 	var urlPath string
-	if cli.SpecVersions.Supports(FeatureUnstableMatrixRTC) {
-		urlPath = cli.BuildClientURL("unstable", "org.matrix.msc4143", "rtc", "transports")
-	} else if cli.SpecVersions.Supports(FeatureStableMatrixRTC) {
+	if cli.SpecVersions.Supports(FeatureStableMatrixRTC) {
 		urlPath = cli.BuildClientURL("v1", "rtc", "transports")
+	} else if cli.SpecVersions.Supports(FeatureUnstableMatrixRTC) {
+		urlPath = cli.BuildClientURL("unstable", "org.matrix.msc4143", "rtc", "transports")
 	} else {
 		return nil, fmt.Errorf("server does not advertise MatrixRTC support")
 	}
 	_, err = cli.MakeRequest(ctx, http.MethodGet, urlPath, nil, &resp)
+	if resp != nil {
+		if len(resp.Transports) == 0 {
+			resp.Transports = resp.RTCTransports
+		} else if len(resp.RTCTransports) == 0 {
+			resp.RTCTransports = resp.Transports
+		}
+	}
 	return
 }
 
+func (cli *Client) rtcLivekitURL(endpoint string) (string, error) {
+	if cli.SpecVersions.Supports(FeatureStableLivekitRTC) {
+		return cli.BuildClientURL("v1", "rtc", "livekit", endpoint), nil
+	} else if cli.SpecVersions.Supports(FeatureUnstableMatrixRTC) || cli.SpecVersions.Supports(FeatureStableMatrixRTC) {
+		return cli.BuildClientURL("unstable", "io.element.msc4195", "rtc", "livekit", endpoint), nil
+	}
+	return "", fmt.Errorf("server does not advertise MatrixRTC support")
+}
+
+// RTCLivekitGetToken gets a LiveKit token for a MatrixRTC slot (MSC4195), preferring the stable endpoint.
 func (cli *Client) RTCLivekitGetToken(ctx context.Context, req *ReqRTCLivekitGetToken) (resp *RespRTCLivekitGetToken, err error) {
-	var urlPath string
-	if cli.SpecVersions.Supports(FeatureUnstableMatrixRTC) {
-		urlPath = cli.BuildClientURL("unstable", "io.element.msc4195", "rtc", "livekit", "get_token")
-	} else if cli.SpecVersions.Supports(FeatureStableMatrixRTC) {
-		urlPath = cli.BuildClientURL("v1", "rtc", "livekit", "get_token")
-	} else {
-		return nil, fmt.Errorf("server does not advertise MatrixRTC support")
+	urlPath, err := cli.rtcLivekitURL("get_token")
+	if err != nil {
+		return nil, err
 	}
 	_, err = cli.MakeRequest(ctx, http.MethodPost, urlPath, req, &resp)
 	return
 }
 
+// RTCLivekitDelegateDelayedLeave hands a delayed leave event to the homeserver to restart
+// while the member is connected to the SFU (MSC4195), preferring the stable endpoint.
 func (cli *Client) RTCLivekitDelegateDelayedLeave(ctx context.Context, req *ReqRTCLivekitDelegateDelayedLeave) (resp *RespRTCLivekitDelegateDelayedLeave, err error) {
-	var urlPath string
-	if cli.SpecVersions.Supports(FeatureUnstableMatrixRTC) {
-		urlPath = cli.BuildClientURL("unstable", "io.element.msc4195", "rtc", "livekit", "delegate_delayed_leave")
-	} else if cli.SpecVersions.Supports(FeatureStableMatrixRTC) {
-		urlPath = cli.BuildClientURL("v1", "rtc", "livekit", "delegate_delayed_leave")
-	} else {
-		return nil, fmt.Errorf("server does not advertise MatrixRTC support")
+	urlPath, err := cli.rtcLivekitURL("delegate_delayed_leave")
+	if err != nil {
+		return nil, err
 	}
 	_, err = cli.MakeRequest(ctx, http.MethodPost, urlPath, req, &resp)
 	return
