@@ -6040,11 +6040,11 @@ func (portal *Portal) getDeterministicRoomID(ctx context.Context, source *UserLo
 	} else if len(alts) == 0 {
 		return roomID
 	}
-	altRoomID, err := lookup.FindExistingDeterministicRoomID(ctx, alts)
+	altRoomID, err := lookup.FindExistingDeterministicRoomID(ctx, append([]networkid.PortalKey{portal.PortalKey}, alts...))
 	if err != nil {
 		log.Err(err).Msg("Failed to find existing room for alt portal keys")
 		return roomID
-	} else if altRoomID == "" {
+	} else if altRoomID == "" || altRoomID == roomID {
 		return roomID
 	} else if existing, err := portal.Bridge.GetPortalByMXID(ctx, altRoomID); err != nil {
 		log.Err(err).Msg("Failed to check if existing room is a portal")
