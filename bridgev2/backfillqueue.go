@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
 
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2/database"
 )
 
@@ -186,7 +187,7 @@ func (mt *ManualBackfill) addLogAndDo(ctx context.Context) {
 
 func (mt *ManualBackfill) Do(ctx context.Context) {
 	log := zerolog.Ctx(ctx)
-	var completed bool
+	completed := true
 	var err error
 	if !mt.Portal.backfillLock.TryLock() {
 		log.Warn().Msg("Backfill already in progress")
@@ -201,6 +202,15 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 		return
 	}
 	defer func() {
+		if v := recover(); v != nil {
+			panicErr := exerrors.RecoverToError(v)
+			log.Err(panicErr).
+				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+				Msg("Panic in manual backfill task")
+			if err == nil {
+				err = fmt.Errorf("panic in manual backfill task: %w", panicErr)
+			}
+		}
 		if !completed {
 			if mt.DoneCallback != nil {
 				if mt.Portal.nextBackfillDoneCallback != nil {
@@ -221,7 +231,6 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 	}()
 	if mt.Portal.backgroundCtx.Err() != nil {
 		log.Debug().Msg("Skipping manual backfill as the portal was deleted")
-		completed = true
 		err = ErrPortalIsDeleted
 		return
 	}
@@ -232,11 +241,11 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 	if err != nil {
 		log.Err(err).Msg("Failed to get backfill task from database")
 	} else if task == nil {
-		log.Warn().Msg("No backfill task found for portal")
+		log.Debug().Msg("No backfill task found for portal")
+		err = RespError(mautrix.MNotFound.WithMessage("No backfill task found for portal"))
 	} else if dispatched, err = mt.Portal.Bridge.DB.BackfillTask.MarkDispatched(ctx, task); err != nil {
 		log.Err(err).Msg("Failed to mark backfill task as dispatched")
 	} else if !dispatched {
-		completed = true
 		err = RespError{
 			ErrCode:    "FI.MAU.BRIDGEV2_BACKFILL_TASK_CONFLICT",
 			Err:        "Backfill task changed before dispatch",
