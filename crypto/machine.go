@@ -618,6 +618,10 @@ func (mach *OlmMachine) GetOrFetchDeviceByKey(ctx context.Context, userID id.Use
 
 // SendEncryptedToDevice sends an Olm-encrypted event to the given user device.
 func (mach *OlmMachine) SendEncryptedToDevice(ctx context.Context, device *id.Device, evtType event.Type, content event.Content) error {
+	if _, err := mach.GetOwnCrossSigningPublicKeys(ctx); err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to get own cross-signing keys")
+	}
+
 	if err := mach.createOutboundSessions(ctx, map[id.UserID]map[id.DeviceID]*id.Device{
 		device.UserID: {
 			device.DeviceID: device,
@@ -627,7 +631,8 @@ func (mach *OlmMachine) SendEncryptedToDevice(ctx context.Context, device *id.De
 	}
 
 	mach.olmLock.Lock()
-	defer mach.olmLock.Unlock()
+	unlockOlm := exsync.SimpleOnceFunc(mach.olmLock.Unlock)
+	defer unlockOlm()
 
 	olmSess, err := mach.CryptoStore.GetLatestSession(ctx, device.IdentityKey)
 	if err != nil {
@@ -639,6 +644,8 @@ func (mach *OlmMachine) SendEncryptedToDevice(ctx context.Context, device *id.De
 
 	encrypted := mach.encryptOlmEvent(ctx, olmSess, device, evtType, content)
 	encryptedContent := &event.Content{Parsed: &encrypted}
+
+	unlockOlm()
 
 	mach.machOrContextLog(ctx).Debug().
 		Str("decrypted_type", evtType.Type).
