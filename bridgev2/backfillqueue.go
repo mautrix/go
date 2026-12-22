@@ -202,6 +202,15 @@ func (mt *ManualBackfill) Do(ctx context.Context) {
 		return
 	}
 	defer func() {
+		if v := recover(); v != nil {
+			panicErr := exerrors.RecoverToError(v)
+			log.Err(panicErr).
+				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+				Msg("Panic in manual backfill task")
+			if err == nil {
+				err = fmt.Errorf("panic in manual backfill task: %w", panicErr)
+			}
+		}
 		if !completed {
 			if mt.DoneCallback != nil {
 				if mt.Portal.nextBackfillDoneCallback != nil {
