@@ -177,14 +177,17 @@ func (ghost *Ghost) prepareAvatar(ctx context.Context, avatar *Avatar) (changed,
 	if ghost.AvatarID == avatar.ID && (avatar.Remove || ghost.AvatarMXC != "") && ghost.AvatarSet {
 		return false, false
 	}
-	ghost.AvatarID = avatar.ID
 	if !avatar.Remove {
 		newMXC, newHash, err := avatar.Reupload(ctx, ghost.Intent, ghost.AvatarHash, ghost.AvatarMXC)
 		if err != nil {
+			if ghost.AvatarMXC == "" {
+				ghost.AvatarID = avatar.ID
+			}
 			ghost.AvatarSet = false
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to reupload avatar")
 			return true, false
 		} else if newHash == ghost.AvatarHash && ghost.AvatarMXC != "" && ghost.AvatarSet {
+			ghost.AvatarID = avatar.ID
 			return true, false
 		}
 		ghost.AvatarHash = newHash
@@ -192,6 +195,7 @@ func (ghost *Ghost) prepareAvatar(ctx context.Context, avatar *Avatar) (changed,
 	} else {
 		ghost.AvatarMXC = ""
 	}
+	ghost.AvatarID = avatar.ID
 	ghost.AvatarSet = false
 	return true, true
 }
@@ -346,7 +350,7 @@ func (ghost *Ghost) UpdateInfo(ctx context.Context, info *UserInfo) {
 	var avatarChanged, avatarMXCChanged bool
 	if info.Avatar != nil {
 		avatarChanged, avatarMXCChanged = ghost.prepareAvatar(ctx, info.Avatar)
-	} else if oldAvatar == "" && !ghost.AvatarSet {
+	} else if oldAvatar == "" && ghost.AvatarID == "" && !ghost.AvatarSet {
 		// Special case: nil avatar means we're not expecting one ever, if we don't currently have
 		// one we flag it as set to avoid constantly refetching in UpdateInfoIfNecessary.
 		ghost.AvatarSet = true
@@ -362,7 +366,8 @@ func (ghost *Ghost) UpdateInfo(ctx context.Context, info *UserInfo) {
 	if info.ExtraUpdates != nil {
 		update = info.ExtraUpdates(ctx, ghost) || update
 	}
-	ghost.pushProfileChanges(ctx, nameChanged, avatarMXCChanged, contactInfoChanged)
+	avatarFailed := avatarChanged && !avatarMXCChanged && !ghost.AvatarSet
+	ghost.pushProfileChanges(ctx, nameChanged, avatarMXCChanged, contactInfoChanged, avatarFailed)
 	if oldName != ghost.Name || oldAvatar != ghost.AvatarMXC {
 		ghost.updateDMPortals(ctx)
 	}
@@ -374,7 +379,7 @@ func (ghost *Ghost) UpdateInfo(ctx context.Context, info *UserInfo) {
 	}
 }
 
-func (ghost *Ghost) pushProfileChanges(ctx context.Context, nameChanged, avatarChanged, contactInfoChanged bool) {
+func (ghost *Ghost) pushProfileChanges(ctx context.Context, nameChanged, avatarChanged, contactInfoChanged, avatarFailed bool) {
 	if !nameChanged && !avatarChanged && !contactInfoChanged {
 		return
 	}
@@ -383,7 +388,9 @@ func (ghost *Ghost) pushProfileChanges(ctx context.Context, nameChanged, avatarC
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to set profile")
 		} else {
 			ghost.NameSet = true
-			ghost.AvatarSet = true
+			if avatarChanged || (!avatarFailed && ghost.AvatarMXC != "") {
+				ghost.AvatarSet = true
+			}
 			ghost.ContactInfoSet = true
 		}
 	} else {
@@ -443,7 +450,7 @@ func (ghost *Ghost) reconcileProfile(ctx context.Context, current *event.MemberE
 	if avatarDrift {
 		ghost.AvatarSet = false
 	}
-	ghost.pushProfileChanges(ctx, nameDrift, avatarDrift, false)
+	ghost.pushProfileChanges(ctx, nameDrift, avatarDrift, false, false)
 	if err := ghost.Bridge.DB.Ghost.Update(ctx, ghost.Ghost); err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to save ghost after profile reconcile")
 	}
