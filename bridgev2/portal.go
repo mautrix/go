@@ -105,9 +105,7 @@ type Portal struct {
 	functionalMembersLock  sync.Mutex
 	functionalMembersCache *event.ElementFunctionalMembersContent
 
-	events         chan portalEvent
-	eventsSendLock sync.RWMutex
-
+	events           *exsync.Queue[portalEvent]
 	eventsLock       sync.Mutex
 	eventIdx         int
 	eventLoopRunning bool
@@ -183,7 +181,7 @@ func (br *Bridge) loadPortal(ctx context.Context, dbPortal *database.Portal, que
 	}
 	portal.updateLogger()
 	if br.Config.PortalEventBuffer != 0 {
-		portal.events = make(chan portalEvent, br.Config.PortalEventBuffer)
+		portal.events = exsync.NewQueueWithMaxCap[portalEvent](br.Config.PortalEventBuffer)
 	}
 	return portal, nil
 }
@@ -371,44 +369,25 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		defer portal.eventsLock.Unlock()
 		portal.eventIdx++
 		return portal.handleSingleEventWithDelayLogging(portal.eventIdx, evt)
-	} else {
-		if portal.events == nil {
-			panic(fmt.Errorf("queueEvent into uninitialized portal %s", portal.PortalKey))
-		}
-		portal.eventsSendLock.RLock()
-		defer portal.eventsSendLock.RUnlock()
-		if portal.backgroundCtx.Err() != nil {
-			return EventHandlingResultIgnored
-		}
-		select {
-		case portal.events <- evt:
-			portal.startEventLoop()
-			return EventHandlingResultQueued
-		case <-portal.deleted:
-			return EventHandlingResultIgnored
-		default:
-			zerolog.Ctx(ctx).Warn().
-				Str("portal_id", string(portal.ID)).
-				Msg("Portal event channel is full, queue will block")
-			for {
-				select {
-				case portal.events <- evt:
-					portal.startEventLoop()
-					return EventHandlingResultQueued
-				case <-portal.deleted:
-					return EventHandlingResultIgnored
-				case <-time.After(1 * time.Minute):
-					prevLogAt := portal.channelFullLogged.Load()
-					now := time.Now().Unix()
-					if prevLogAt+55 < now && portal.channelFullLogged.CompareAndSwap(prevLogAt, now) {
-						zerolog.Ctx(ctx).Warn().
-							Str("portal_id", string(portal.ID)).
-							Msg("Portal event channel is still full")
-					}
-				}
+	}
+	if portal.events == nil {
+		panic(fmt.Errorf("queueEvent into uninitialized portal %s", portal.PortalKey))
+	}
+	portal.events.Push(evt)
+	portal.startEventLoop()
+	if portal.Bridge.Config.PortalEventBuffer > 0 {
+		if queueLen := portal.events.Len(); queueLen >= portal.Bridge.Config.PortalEventBuffer {
+			prevLogAt := portal.channelFullLogged.Load()
+			now := time.Now().Unix()
+			if prevLogAt+55 < now && portal.channelFullLogged.CompareAndSwap(prevLogAt, now) {
+				zerolog.Ctx(ctx).Warn().
+					Str("portal_id", string(portal.ID)).
+					Int("queue_length", queueLen).
+					Msg("Portal event queue is backed up")
 			}
 		}
 	}
+	return EventHandlingResultQueued
 }
 
 func (portal *Portal) startEventLoop() {
@@ -422,27 +401,28 @@ func (portal *Portal) startEventLoop() {
 
 func (portal *Portal) eventLoop() {
 	for {
-		select {
-		case rawEvt := <-portal.events:
-			if rawEvt == nil {
-				return
-			}
-			portal.eventIdx++
-			if portal.Bridge.Config.AsyncEvents {
-				go portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
-			} else {
-				portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
-			}
-		case <-portal.deleted:
-			return
-		default:
+		if portal.backgroundCtx.Err() != nil {
 			portal.eventsLock.Lock()
-			if len(portal.events) == 0 {
+			portal.eventLoopRunning = false
+			portal.eventsLock.Unlock()
+			return
+		}
+		rawEvt, ok := portal.events.Pop()
+		if !ok {
+			portal.eventsLock.Lock()
+			if portal.events.Len() == 0 || portal.backgroundCtx.Err() != nil {
 				portal.eventLoopRunning = false
 				portal.eventsLock.Unlock()
 				return
 			}
 			portal.eventsLock.Unlock()
+			continue
+		}
+		portal.eventIdx++
+		if portal.Bridge.Config.AsyncEvents {
+			go portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
+		} else {
+			portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
 		}
 	}
 }
@@ -6442,11 +6422,6 @@ func (portal *Portal) unlockedDeleteCache() {
 		delete(portal.Bridge.portalsByMXID, portal.MXID)
 	}
 	portal.cancelBackground()
-	if portal.events != nil {
-		portal.eventsSendLock.Lock()
-		close(portal.events)
-		portal.eventsSendLock.Unlock()
-	}
 }
 
 func (portal *Portal) Save(ctx context.Context) error {
