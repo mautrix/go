@@ -206,7 +206,7 @@ func plForSender(
 	fetchEvent FetchEventFunc,
 ) (int, error) {
 	evt, err := fetchEvent(ctx, evtID)
-	if err != nil {
+	if err != nil || evt == nil {
 		return 0, err
 	}
 	var powerLevels, create *pdu.PDU
@@ -218,7 +218,7 @@ func plForSender(
 		if create == nil {
 			return 0, ErrMissingCreateEvent
 		}
-		if create.Type != event.StateCreate.Type || evt.StateKey == nil || *evt.StateKey != "" {
+		if create.Type != event.StateCreate.Type || create.StateKey == nil || *create.StateKey != "" {
 			return 0, fmt.Errorf("invalid create event $%s: not a create event", evt.RoomID[1:])
 		}
 	}
