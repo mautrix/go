@@ -151,6 +151,9 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch full conflicted set event: %w", err)
 		}
+		if evt == nil {
+			continue
+		}
 		if isPowerEvent(evt) {
 			logger.Trace().Stringer("fcs_event_id", eventID).Msg("Power event in FCS")
 			powerEvents.Add(eventID)
