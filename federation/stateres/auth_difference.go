@@ -27,12 +27,18 @@ func authDifference(ctx context.Context, stateSets []StateMap, fetchEvent FetchE
 	}
 
 	var union, intersection exmaps.Set[id.EventID]
+	chains := make(map[id.EventID][]id.EventID, len(stateSets))
 	for i, stateSet := range stateSets {
 		stateChain := make(exmaps.Set[id.EventID])
 		for _, eventID := range stateSet {
-			chain, err := authChain(ctx, eventID, fetchEvent)
-			if err != nil {
-				return nil, err
+			chain, ok := chains[eventID]
+			if !ok {
+				var err error
+				chain, err = authChain(ctx, eventID, fetchEvent)
+				if err != nil {
+					return nil, err
+				}
+				chains[eventID] = chain
 			}
 			stateChain.AddSeq(slices.Values(chain))
 		}
