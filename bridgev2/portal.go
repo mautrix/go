@@ -375,6 +375,12 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 	}
 	portal.events.Push(evt)
 	portal.startEventLoop()
+	if portal.backgroundCtx.Err() != nil {
+		if portal.Bridge.BackgroundCtx.Err() != nil {
+			return EventHandlingResultFailed.WithError(fmt.Errorf("bridge shutting down: %w", portal.Bridge.BackgroundCtx.Err()))
+		}
+		return EventHandlingResultIgnored
+	}
 	if portal.Bridge.Config.PortalEventBuffer > 0 {
 		if queueLen := portal.events.Len(); queueLen >= portal.Bridge.Config.PortalEventBuffer {
 			prevLogAt := portal.channelFullLogged.Load()
