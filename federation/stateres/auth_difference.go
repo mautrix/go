@@ -9,36 +9,41 @@ package stateres
 import (
 	"context"
 	"maps"
+	"slices"
 
 	"go.mau.fi/util/exmaps"
 
 	"maunium.net/go/mautrix/id"
 )
 
-// authDifference calculates the difference in auth chains between a set of events.
+// authDifference calculates the difference between the auth chains of a set of state sets.
 //
-// In essence, this calculates all auth events that aren't mutual to every event in the set.
+// Each state set's auth chain is the union of the auth chains of all events in that state set.
 //
 // See: https://spec.matrix.org/v1.17/rooms/v12/#definitions.
-func authDifference(ctx context.Context, eventIDs []id.EventID, fetchEvent FetchEventFunc) ([]id.EventID, error) {
-	if len(eventIDs) == 0 {
+func authDifference(ctx context.Context, stateSets []StateMap, fetchEvent FetchEventFunc) ([]id.EventID, error) {
+	if len(stateSets) == 0 {
 		return nil, nil
 	}
 
-	chains := make([]exmaps.Set[id.EventID], 0, len(eventIDs))
-	for _, eventID := range eventIDs {
-		chain, err := authChain(ctx, eventID, fetchEvent)
-		if err != nil {
-			return nil, err
+	var union, intersection exmaps.Set[id.EventID]
+	for i, stateSet := range stateSets {
+		stateChain := make(exmaps.Set[id.EventID])
+		for _, eventID := range stateSet {
+			chain, err := authChain(ctx, eventID, fetchEvent)
+			if err != nil {
+				return nil, err
+			}
+			stateChain.AddSeq(slices.Values(chain))
 		}
-		chains = append(chains, exmaps.NewSetWithItems(chain))
-	}
 
-	union := maps.Clone(chains[0])
-	intersection := chains[0]
-	for _, chain := range chains[1:] {
-		maps.Copy(union, chain)
-		intersection = setIntersection(intersection, chain)
+		if i == 0 {
+			union = maps.Clone(stateChain)
+			intersection = stateChain
+		} else {
+			maps.Copy(union, stateChain)
+			intersection = setIntersection(intersection, stateChain)
+		}
 	}
 
 	return setDifference(union, intersection).AsList(), nil

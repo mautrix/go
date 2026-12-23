@@ -112,28 +112,25 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		opts.RoomVersion = id.RoomVersion(cmp.Or(gjson.GetBytes(createEvent.Content, "room_version").Str, "1"))
 	}
 
-	stateEventsForAuthDiff := make(exmaps.Set[id.EventID])
-	for _, sm := range conflicted {
-		maps.Copy(stateEventsForAuthDiff, sm)
-	}
+	var conflictedSubgraph exmaps.Set[id.EventID]
 	if opts.RoomVersion.StateResVersion() == id.StateResV2_1 {
 		logger.Trace().Msg("Calculating conflicted state subgraph")
-		ssg, err := conflictedStateSubgraph(ctx, conflicted.Flattened(), opts.FetchEvent)
+		conflictedSubgraph, err = conflictedStateSubgraph(ctx, conflicted.Flattened(), opts.FetchEvent)
 		if err != nil {
 			return nil, err
 		}
-		logger.Trace().Int("count", ssg.Size()).Msg("Calculated conflicted state subgraph")
-		maps.Copy(stateEventsForAuthDiff, ssg)
+		logger.Trace().Int("count", conflictedSubgraph.Size()).Msg("Calculated conflicted state subgraph")
 	}
 
-	logger.Trace().Int("input_len", stateEventsForAuthDiff.Size()).Msg("Calculating auth difference")
-	authDiff, err := authDifference(ctx, stateEventsForAuthDiff.AsList(), opts.FetchEvent)
+	logger.Trace().Int("state_set_count", len(incoming)).Msg("Calculating auth difference")
+	authDiff, err := authDifference(ctx, incoming, opts.FetchEvent)
 	if err != nil {
 		return nil, err
 	}
 	fullConflictedSet := exmaps.NewSetWithItems(authDiff)
 	logger.Trace().Int("auth_diff_len", fullConflictedSet.Size()).Msg("Calculated auth difference")
 	maps.Copy(fullConflictedSet, conflicted.Flattened())
+	maps.Copy(fullConflictedSet, conflictedSubgraph)
 	logger.Trace().
 		Int("full_conflicted_set_len", fullConflictedSet.Size()).
 		Msg("Calculated full conflicted set")
