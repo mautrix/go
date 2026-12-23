@@ -7,6 +7,7 @@
 package stateres
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -52,10 +53,9 @@ func mainlineSort(
 		// 2. x's `origin_server_ts` is less than y's `origin_server_ts`
 		xts := eventMap[x]
 		yts := eventMap[y]
-		tsDiff := yts.OriginServerTS - xts.OriginServerTS
-		if tsDiff != 0 {
+		if tsDiff := cmp.Compare(xts.OriginServerTS, yts.OriginServerTS); tsDiff != 0 {
 			// y - x will give us a negative number if x is newer than y (y wins on lower age)
-			return int(tsDiff)
+			return tsDiff
 		}
 
 		// 3. x's event_id is less than y's event_id
