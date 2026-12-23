@@ -7,6 +7,7 @@
 package stateres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -234,8 +235,6 @@ func plForSender(
 // ReverseTopologicalPowerSort sorts the incoming event IDs based on their reversed topological power ordering.
 //
 // See: https://spec.matrix.org/v1.18/rooms/v12/#definitions
-//
-// See also (internal): reverseTopologicalSort.
 func ReverseTopologicalPowerSort(
 	ctx context.Context,
 	roomVersion id.RoomVersion,
@@ -275,25 +274,24 @@ func ReverseTopologicalPowerSort(
 				Msg("Failed to get sender power level at event")
 		}
 	}
-	key := func(a, b id.EventID) int {
-		ea := eventMap[a]
-		eb := eventMap[b]
-		apl := plMap[a]
-		bpl := plMap[b]
-
-		// If A's power level is greater than B's power level, A > B
-		if apl != bpl {
-			return apl - bpl
+	key := func(x, y id.EventID) int {
+		// X < Y if:
+		xpl := plMap[x]
+		ypl := plMap[y]
+		// x's sender has greater power level than y's
+		if plDiff := cmp.Compare(ypl, xpl); plDiff != 0 {
+			return plDiff
 		}
 
-		// If A's origin_server_ts is less than B's, A > B
-		tsDiff := eb.OriginServerTS - ea.OriginServerTS
-		if tsDiff != 0 {
-			return int(tsDiff)
+		ex := eventMap[x]
+		ey := eventMap[y]
+		// x's origin_server_ts is less than y's
+		if tsDiff := cmp.Compare(ex.OriginServerTS, ey.OriginServerTS); tsDiff != 0 {
+			return tsDiff
 		}
 
-		// Otherwise, just which event has a better ID.
-		return strings.Compare(a.String(), b.String())
+		// x's event_id is less than y's
+		return strings.Compare(x.String(), y.String())
 	}
 	return TopologicalSort(eventMap, key, AuthEventTree)
 }

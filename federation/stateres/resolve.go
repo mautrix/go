@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -152,6 +151,7 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 			return nil, fmt.Errorf("failed to fetch full conflicted set event: %w", err)
 		}
 		if evt == nil {
+			fullConflictedSet.Remove(eventID)
 			continue
 		}
 		if isPowerEvent(evt) {
@@ -169,7 +169,6 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 	if err != nil {
 		return nil, err
 	}
-	slices.Reverse(sortedPowerEvents)
 	logger.Trace().Any("sorted_power_events", sortedPowerEvents).Msg("Sorted power events")
 
 	// 2. Apply the iterative auth checks algorithm, starting from the unconflicted state map, to the list of events
