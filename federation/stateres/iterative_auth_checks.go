@@ -44,7 +44,7 @@ func iterativeAuthChecks(ctx context.Context, eventIDs []id.EventID, base StateM
 			if err != nil {
 				return nil, err
 			}
-			if authEvent == nil {
+			if authEvent == nil || authEvent.StateKey == nil {
 				continue
 			}
 			claimedAuthMap[pdu.StateKey{Type: authEvent.Type, StateKey: *authEvent.StateKey}] = authEvent
