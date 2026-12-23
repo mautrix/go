@@ -170,7 +170,7 @@ func performIncrementalStateResolution(
 ) (eventMap map[id.EventID]*pdu.PDU, stateAtEvent map[id.EventID]StateMap, orderedNodes []id.EventID) {
 	eventMap = buildEventMap(fakeEvents)
 	stateAtEvent = make(map[id.EventID]StateMap, len(eventMap))
-	orderedNodes = exerrors.Must(LexicographicalTopologicalSort(eventMap, AuthEventTree))
+	orderedNodes = exerrors.Must(LexicographicalTopologicalSort(eventMap, PrevEventTree))
 	t.Logf("Node order: %v", orderedNodes)
 
 	for _, nodeID := range orderedNodes {

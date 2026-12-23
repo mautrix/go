@@ -51,93 +51,57 @@ var (
 	ErrSizeDiscrepancy = errors.New("size discrepancy")
 )
 
-// ReverseTopologicalSort performs a reverse topological sort on the given graph (returns dependants before their
-// dependencies).
+// TopologicalSort performs a topological sort on the given graph (returns dependencies before their dependants).
 //
 // The graph provided to this function is not mutated. Which tree (auth or prev) is walked can be changed by supplying a
 // different TreeKind.
-func ReverseTopologicalSort(
+func TopologicalSort(
 	graph map[id.EventID]*pdu.PDU,
 	sortWithKey func(a, b id.EventID) int,
 	tree TreeKind,
-) (result []id.EventID, err error) {
-	// N.B. This function is documented under the assumption that it is handling auth events, as that is the typical
-	// use-case, however it supports sorting by prev events too, and the same concepts apply.
-
-	// Implementation based on (helpful reading):
-	// 1. https://matrix.org/docs/older/stateres-v2/#kahn-s-algorithm
-	// 2. https://github.com/matrix-org/gomatrixserverlib/blob/c9c46872/stateresolutionv2.go#L1025
-	// 3. https://github.com/aofxta/Go-Algorithms/blob/06954bfe/graph/kahn.go
-	// 4. https://github.com/element-hq/synapse/blob/8cd695a7/synapse/state/v2.py#L934
-	// 5. https://spec.matrix.org/v1.18/rooms/v12/#definitions
-
-	inDegrees := make(map[id.EventID]uint, len(graph))
+) ([]id.EventID, error) {
+	dependencies := make(map[id.EventID]uint, len(graph))
+	dependants := make(map[id.EventID][]id.EventID, len(graph))
 
 	for eventID, node := range graph {
 		if node == nil {
 			return nil, fmt.Errorf("%w in input graph: %s", ErrNilNode, eventID)
 		}
-		// If we haven't seen this event yet, it has zero dependencies that we know of.
-		// This will be incremented when another event references this one in its auth_events.
-		if _, ok := inDegrees[eventID]; !ok {
-			inDegrees[eventID] = 0
-		}
-		// For each event this one depends on, increment their dependency count by one.
-		for _, authEventID := range getDependencies(tree, node) {
-			if _, ok := graph[authEventID]; !ok {
+		dependencies[eventID] = 0
+	}
+	for eventID, node := range graph {
+		for _, dependency := range getDependencies(tree, node) {
+			if _, ok := graph[dependency]; !ok {
 				continue
 			}
-			inDegrees[authEventID]++
+			dependencies[eventID]++
+			dependants[dependency] = append(dependants[dependency], eventID)
 		}
 	}
 
-	// Now we find the events with zero dependencies, and process those first.
 	queue := make([]id.EventID, 0, len(graph))
-	for node := range graph {
-		dependencies := inDegrees[node]
-		if dependencies == 0 {
-			queue = append(queue, node)
+	for eventID, count := range dependencies {
+		if count == 0 {
+			queue = append(queue, eventID)
 		}
 	}
-	// And sort it, since maps in Go aren't ordered.
 	slices.SortStableFunc(queue, sortWithKey)
 
-	// Now we can begin processing.
-	// The below slice will always be a stable-ordered list by nature of the insertion order being sorted.
-	result = make([]id.EventID, 0, len(graph))
+	result := make([]id.EventID, 0, len(graph))
 	for len(queue) > 0 {
-		// Get a node. All queue entries have zero remaining dependents, which means they can be inserted immediately
-		// into result.
 		eventID := queue[0]
 		queue = queue[1:]
-		evt := graph[eventID]
-		if evt == nil {
-			return nil, fmt.Errorf(
-				"%w during sorting: %q is not in the graph map, but was in the queue",
-				ErrNilNode,
-				eventID,
-			)
-		}
 		result = append(result, eventID)
 
-		// Since we've now "resolved" this event, we can decrement the dependency counts for the events it depends on.
-		for _, edge := range getDependencies(tree, evt) {
-			if _, ok := graph[edge]; !ok {
-				continue
-			}
-			inDegrees[edge]--
-
-			// If the dependency no longer has any dependencies, it is eligible to be added to the queue.
-			if degrees := inDegrees[edge]; degrees == 0 {
-				queue = append(queue, edge)
+		for _, dependant := range dependants[eventID] {
+			dependencies[dependant]--
+			if dependencies[dependant] == 0 {
+				queue = append(queue, dependant)
 			}
 		}
-		// Re-sort the queue.
 		slices.SortStableFunc(queue, sortWithKey)
 	}
-	// And tada! If all has gone according to plan, every node no longer has any dependants, and the queue is empty.
-	// We'll do a sanity check here to ensure the result is the same size as the input.
-	// If it isn't, it's possible that we encountered a cycle, meaning this isn't a DAG.
+
 	if len(result) != len(graph) {
 		return nil, fmt.Errorf(
 			"%w in sorted nodes and input graph: computed %d sorted nodes, but had an input of %d nodes",
@@ -147,21 +111,6 @@ func ReverseTopologicalSort(
 		)
 	}
 	return result, nil
-}
-
-// TopologicalSort performs a topological sort on the given graph (returns dependants before their dependencies).
-// This literally just calls slices.Reverse on the result of reverseTopologicalSort.
-//
-// The graph provided to this function is not mutated. Which tree (auth or prev) is walked can be changed by supplying a
-// different TreeKind.
-func TopologicalSort(
-	graph map[id.EventID]*pdu.PDU,
-	sortWithKey func(a, b id.EventID) int,
-	tree TreeKind,
-) ([]id.EventID, error) {
-	result, err := ReverseTopologicalSort(graph, sortWithKey, tree)
-	slices.Reverse(result)
-	return result, err
 }
 
 // addEventAndAuthChain is a helper that adds the apex event to the graph, and then each of its auth events.
@@ -346,7 +295,7 @@ func ReverseTopologicalPowerSort(
 		// Otherwise, just which event has a better ID.
 		return strings.Compare(a.String(), b.String())
 	}
-	return ReverseTopologicalSort(eventMap, key, AuthEventTree)
+	return TopologicalSort(eventMap, key, AuthEventTree)
 }
 
 // LexicographicalTopologicalSort performs a reverse topological sort with lexicographical ordering.
@@ -354,7 +303,7 @@ func ReverseTopologicalPowerSort(
 // Most callers will prefer ReverseTopologicalPowerSort, which also accounts for power levels.
 func LexicographicalTopologicalSort(graph map[id.EventID]*pdu.PDU, tree TreeKind) ([]id.EventID, error) {
 	key := func(a, b id.EventID) int {
-		return strings.Compare(b.String(), a.String())
+		return strings.Compare(a.String(), b.String())
 	}
 	return TopologicalSort(graph, key, tree)
 }
