@@ -136,6 +136,7 @@ type LoginStartParams struct {
 	// ClientCapabilities lists the login features the client supports.
 	// Use [ClientCapabilities.Has] to check it, and store it in the login process if later steps need it.
 	ClientCapabilities ClientCapabilities
+	ClientFingerprints map[string]string
 }
 
 type LoginProcessWithParams interface {

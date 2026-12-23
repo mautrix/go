@@ -178,6 +178,8 @@ paths:
               properties:
                 client_capabilities:
                   $ref: '#/components/schemas/ClientCapabilities'
+                client_fingerprints:
+                  $ref: '#/components/schemas/ClientFingerprints'
       responses:
         200:
           description: Login successfully started
@@ -222,6 +224,8 @@ paths:
               properties:
                 client_capabilities:
                   $ref: '#/components/schemas/ClientCapabilities'
+                client_fingerprints:
+                  $ref: '#/components/schemas/ClientFingerprints'
       responses:
         200:
           description: Challenge process started
@@ -1515,6 +1519,15 @@ components:
         $ref: '#/components/schemas/ClientCapability'
       examples:
       - [ webauthn ]
+    ClientFingerprints:
+      type: object
+      description: |
+        Versions of TLS fingerprints the client uses for `client_http` requests,
+        keyed by fingerprint name (for example `chrome` -> `"155"`).
+      additionalProperties:
+        type: string
+      examples:
+      - chrome: "155"
     BridgeName:
       type: object
       description: Info about the network that the bridge is bridging to.
