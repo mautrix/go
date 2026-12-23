@@ -33,8 +33,11 @@ func authChain(ctx context.Context, eventID id.EventID, fetchEvent FetchEventFun
 				continue
 			}
 			ae, err := fetchEvent(ctx, aeid)
-			if err != nil || ae == nil {
+			if err != nil {
 				return err
+			}
+			if ae == nil {
+				continue
 			}
 			chain.Add(aeid)
 			if err := walker(ae); err != nil {
