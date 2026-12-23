@@ -3708,7 +3708,8 @@ func (portal *Portal) handleRemoteEdit(ctx context.Context, source *UserLogin, e
 	if bundledEvt, ok := evt.(RemoteEventWithBundledParts); ok {
 		existing = bundledEvt.GetTargetDBMessage()
 	}
-	if existing == nil {
+	bundled := existing != nil
+	if !bundled {
 		var err error
 		existing, err = portal.getAllTargetMessageParts(ctx, source, evt)
 		if err != nil {
@@ -3716,7 +3717,7 @@ func (portal *Portal) handleRemoteEdit(ctx context.Context, source *UserLogin, e
 			return EventHandlingResultFailed.WithError(err)
 		}
 	}
-	if len(existing) == 0 || existing[0].Room != portal.PortalKey {
+	if len(existing) == 0 || (!bundled && existing[0].Room != portal.PortalKey) {
 		log.Warn().Msg("Edit target message not found")
 		return EventHandlingResultIgnored
 	}
