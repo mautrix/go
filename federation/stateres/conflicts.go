@@ -8,6 +8,7 @@ package stateres
 
 import (
 	"maps"
+	"slices"
 
 	"go.mau.fi/util/exmaps"
 
@@ -34,30 +35,29 @@ func (ss StateSet) Flattened() exmaps.Set[id.EventID] {
 // See also: StateMap, StateSet.
 //
 // This function never returns nil.
-func splitConflicts(incoming []StateMap) (StateMap, StateSet) {
+func splitConflicts(incoming []StateMap) (unconflicted StateMap, conflicted StateSet) {
 	if len(incoming) == 0 {
 		return make(StateMap), make(StateSet)
 	}
-	// We'll start by only having a conflicting set.
-	// Once we've finished going over all the incoming maps, we can deduce non-conflicting ones by
-	// filtering for keys with only one value.
-	conflicting := make(StateSet)
 
+	references := make(map[pdu.StateKey][]id.EventID)
 	for _, stateMap := range incoming {
 		for key, value := range stateMap {
-			if _, ok := conflicting[key]; !ok {
-				conflicting[key] = make(exmaps.Set[id.EventID])
-			}
-			conflicting[key].Add(value)
+			references[key] = append(references[key], value)
 		}
 	}
 
 	// Now filter out keys with more than one value
 	nonconflicting := make(StateMap)
-	for key, values := range conflicting {
-		if values.Size() == 1 {
-			nonconflicting[key] = values.AsList()[0]
-			delete(conflicting, key)
+	conflicting := make(StateSet)
+	for key, values := range references {
+		if len(values) == len(incoming) && exmaps.NewSetWithItems(values).Size() == 1 {
+			nonconflicting[key] = values[0]
+		} else {
+			if _, ok := conflicting[key]; !ok {
+				conflicting[key] = make(exmaps.Set[id.EventID])
+			}
+			conflicting[key].AddSeq(slices.Values(values))
 		}
 	}
 
