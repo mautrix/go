@@ -11,6 +11,8 @@ import (
 
 	"go.mau.fi/util/exmaps"
 
+	"maunium.net/go/mautrix/federation/pdu"
+
 	"maunium.net/go/mautrix/id"
 )
 
@@ -18,26 +20,30 @@ import (
 //
 // See: https://spec.matrix.org/v1.17/rooms/v12/#definitions.
 func authChain(ctx context.Context, eventID id.EventID, fetchEvent FetchEventFunc) ([]id.EventID, error) {
+	root, err := fetchEvent(ctx, eventID)
+	if err != nil || root == nil {
+		return nil, err
+	}
 	chain := make(exmaps.Set[id.EventID])
 
-	var walker func(root id.EventID) error
-	walker = func(root id.EventID) error {
-		evt, err := fetchEvent(ctx, root)
-		if err != nil || evt == nil {
-			return err
-		}
+	var walker func(evt *pdu.PDU) error
+	walker = func(evt *pdu.PDU) error {
 		for _, aeid := range evt.AuthEvents {
 			if chain.Has(aeid) {
 				continue
 			}
+			ae, err := fetchEvent(ctx, aeid)
+			if err != nil || ae == nil {
+				return err
+			}
 			chain.Add(aeid)
-			if err := walker(aeid); err != nil {
+			if err := walker(ae); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	err := walker(eventID)
+	err = walker(root)
 	if err != nil {
 		return nil, err
 	}
