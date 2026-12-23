@@ -8,8 +8,9 @@ package stateres
 
 import (
 	"context"
-	"slices"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 
 	"maunium.net/go/mautrix/federation/pdu"
 	"maunium.net/go/mautrix/id"
@@ -27,9 +28,7 @@ func TestLexicographicalTopologicalSort(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []id.EventID{"$b", "$c", "$a"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("unexpected order: got %v, want %v", got, want)
-	}
+	assert.Equal(t, want, got)
 }
 
 func TestReverseTopologicalPowerSort(t *testing.T) {
@@ -51,7 +50,27 @@ func TestReverseTopologicalPowerSort(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []id.EventID{"$b", "$c", "$a"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("unexpected order: got %v, want %v", got, want)
+	assert.Equal(t, want, got)
+}
+
+func TestReverseTopologicalPowerSortOnlyIncludesInputEvents(t *testing.T) {
+	eventMap := map[id.EventID]*pdu.PDU{
+		"$a": {AuthEvents: []id.EventID{"$c", "$missing"}},
+		"$b": {},
+		"$c": {},
 	}
+
+	got, err := ReverseTopologicalPowerSort(
+		t.Context(),
+		testRoomVersion,
+		[]id.EventID{"$a", "$b"},
+		func(_ context.Context, eventID id.EventID) (*pdu.PDU, error) {
+			return eventMap[eventID], nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []id.EventID{"$a", "$b"}
+	assert.Equal(t, want, got)
 }

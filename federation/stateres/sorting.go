@@ -19,7 +19,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/tidwall/gjson"
 	"go.mau.fi/util/exgjson"
-	"go.mau.fi/util/exmaps"
 
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/federation/pdu"
@@ -112,38 +111,6 @@ func TopologicalSort(
 		)
 	}
 	return result, nil
-}
-
-// addEventAndAuthChain is a helper that adds the apex event to the graph, and then each of its auth events.
-func addEventAndAuthChain(
-	ctx context.Context,
-	graph map[id.EventID]exmaps.Set[id.EventID],
-	apex id.EventID,
-	fetchEvent FetchEventFunc,
-) error {
-	todo := []id.EventID{apex}
-	for len(todo) > 0 {
-		work := todo[0]
-		todo = todo[1:]
-		if _, ok := graph[work]; !ok {
-			graph[work] = make(exmaps.Set[id.EventID])
-		}
-
-		evt, err := fetchEvent(ctx, work)
-		if err != nil {
-			return err
-		}
-		if evt != nil {
-			for _, aeID := range evt.AuthEvents {
-				if _, ok := graph[aeID]; !ok {
-					todo = append(todo, aeID)
-					graph[aeID] = make(exmaps.Set[id.EventID])
-				}
-				graph[work].Add(aeID)
-			}
-		}
-	}
-	return nil
 }
 
 // plForSender is a helper that determines a sender's power level at a specific event.
@@ -242,6 +209,7 @@ func ReverseTopologicalPowerSort(
 	fetchEvent FetchEventFunc,
 ) ([]id.EventID, error) {
 	eventMap := make(map[id.EventID]*pdu.PDU, len(eventIDs))
+	graph := make(map[id.EventID]*pdu.PDU, len(eventIDs))
 	fe := func(ctx context.Context, eid id.EventID) (*pdu.PDU, error) {
 		if evt, ok := eventMap[eid]; ok {
 			return evt, nil
@@ -253,13 +221,19 @@ func ReverseTopologicalPowerSort(
 		eventMap[eid] = evt
 		return evt, nil
 	}
-	graph := make(map[id.EventID]exmaps.Set[id.EventID], len(eventIDs))
 	for _, eventID := range eventIDs {
-		zerolog.Ctx(ctx).Trace().Stringer("event_id", eventID).Msg("Resolving auth chain for event")
-		err := addEventAndAuthChain(ctx, graph, eventID, fetchEvent)
+		zerolog.Ctx(ctx).Trace().Stringer("event_id", eventID).Msg("Fetching event for power sort")
+		evt, err := fetchEvent(ctx, eventID)
 		if err != nil {
 			return nil, err
 		}
+		if evt == nil {
+			// This should never happen since for an event to be in the power map, it has to be...
+			// known to be a power event (i.e. type and state key).
+			return nil, fmt.Errorf("%w in input graph: %s", ErrNilNode, eventID)
+		}
+		eventMap[eventID] = evt
+		graph[eventID] = evt
 		zerolog.Ctx(ctx).Trace().Stringer("event_id", eventID).Msg("Resolved")
 	}
 	plMap := make(map[id.EventID]int, len(graph))
@@ -293,7 +267,7 @@ func ReverseTopologicalPowerSort(
 		// x's event_id is less than y's
 		return strings.Compare(x.String(), y.String())
 	}
-	return TopologicalSort(eventMap, key, AuthEventTree)
+	return TopologicalSort(graph, key, AuthEventTree)
 }
 
 // LexicographicalTopologicalSort performs a reverse topological sort with lexicographical ordering.

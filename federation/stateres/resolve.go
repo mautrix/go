@@ -158,6 +158,17 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 			logger.Trace().Stringer("fcs_event_id", eventID).Msg("Non-power event in FCS")
 		}
 	}
+	for _, powerEventID := range powerEvents.AsList() {
+		chain, err := authChain(ctx, powerEventID, opts.FetchEvent)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch auth chain for power event %s: %w", powerEventID, err)
+		}
+		for _, authEventID := range chain {
+			if fullConflictedSet.Has(authEventID) {
+				powerEvents.Add(authEventID)
+			}
+		}
+	}
 	logger.Trace().Int("power_events_count", powerEvents.Size()).Msg("Calculated conflicted power events")
 
 	// 1. Sort X into a list using the reverse topological power ordering.
