@@ -75,6 +75,13 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 			Int("state_keys_len", len(final)).
 			Msg("Finished state resolution")
 	}()
+	if opts.RoomVersion != id.RoomV0 {
+		// Assert early here in case the override version isn't supported.
+		// This is important if the conflict calculation algorithm changes in future.
+		if err := assertSupportedAlgo(opts.RoomVersion); err != nil {
+			return nil, err
+		}
+	}
 
 	// First, calculate the full conflicted set.
 	logger.Trace().Msg("Splitting conflicts")
@@ -87,6 +94,10 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		// No conflicts, nothing to do.
 		return unconflicted, nil
 	}
+
+	// Figure out what the create event is
+	// This is used to determine the room version if not supplied,
+	// but also serves as a good sanity check (create should always be unconflicted & known).
 	createEventID, ok := unconflicted[pdu.StateKey{Type: event.StateCreate.Type}]
 	if !ok {
 		return nil, ErrNoCreateEvent
@@ -100,6 +111,9 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 	}
 	if opts.RoomVersion == "" {
 		opts.RoomVersion = id.RoomVersion(cmp.Or(gjson.GetBytes(createEvent.Content, "room_version").Str, "1"))
+	}
+	if err := assertSupportedAlgo(opts.RoomVersion); err != nil {
+		return nil, err
 	}
 
 	var conflictedSubgraph exmaps.Set[id.EventID]
@@ -222,4 +236,15 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 	// if such an event exists, to get the final resolved state.
 	maps.Copy(state, unconflicted)
 	return state, nil
+}
+
+func assertSupportedAlgo(v id.RoomVersion) error {
+	switch v.StateResVersion() {
+	case id.StateResV2, id.StateResV2_1:
+		return nil
+	default:
+		return fmt.Errorf(
+			"unsupported room version (algorithm version %d): %v", v.StateResVersion(), v,
+		)
+	}
 }
