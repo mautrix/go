@@ -214,7 +214,8 @@ func (ce CallbackError) Unwrap() error {
 }
 
 type EnsureJoinedParams struct {
-	Via []string
+	Via                 []string
+	ExcludeFromTimeline bool
 }
 
 type MatrixAPI interface {

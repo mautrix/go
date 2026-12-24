@@ -5483,7 +5483,8 @@ func (portal *Portal) syncParticipants(
 		if currentMember != nil && currentMember.Membership == event.MembershipBan && member.Membership != event.MembershipLeave {
 			unbanContent := *content
 			unbanContent.Membership = event.MembershipLeave
-			wrappedUnbanContent := &event.Content{Parsed: &unbanContent}
+			wrappedUnbanContent := &event.Content{Parsed: &unbanContent, Raw: map[string]any{}}
+			addExcludeFromTimeline(wrappedUnbanContent.Raw)
 			_, err = portal.sendStateWithIntentOrBot(ctx, thisEvtSender, event.StateMember, extraUserID.String(), wrappedUnbanContent, ts)
 			if err != nil {
 				addLogContext(log.Err(err)).
@@ -5514,7 +5515,7 @@ func (portal *Portal) syncParticipants(
 			if intent != nil && content.Membership == event.MembershipInvite && member.Membership == event.MembershipJoin {
 				content.Membership = event.MembershipJoin
 				wrappedJoinContent := &event.Content{Parsed: content, Raw: exmaps.NonNilClone(member.MemberEventExtra)}
-				addExcludeFromTimeline(wrappedContent.Raw)
+				addExcludeFromTimeline(wrappedJoinContent.Raw)
 				_, err = intent.SendState(ctx, portal.MXID, event.StateMember, intent.GetMXID().String(), wrappedJoinContent, ts)
 				if err != nil {
 					addLogContext(log.Err(err)).
@@ -5534,7 +5535,13 @@ func (portal *Portal) syncParticipants(
 			return
 		}
 		if member.Membership == event.MembershipJoin || member.Membership == "" {
-			err = intent.EnsureJoined(ctx, portal.MXID)
+			excludeFromTimeline := members.ExcludeChangesFromTimeline
+			if v, ok := member.MemberEventExtra["com.beeper.exclude_from_timeline"].(bool); ok {
+				excludeFromTimeline = v
+			}
+			err = intent.EnsureJoined(ctx, portal.MXID, EnsureJoinedParams{
+				ExcludeFromTimeline: excludeFromTimeline,
+			})
 			if err != nil {
 				log.Err(err).
 					Stringer("user_id", intent.GetMXID()).

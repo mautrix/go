@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -115,9 +116,10 @@ func (intent *IntentAPI) EnsureRegistered(ctx context.Context) error {
 }
 
 type EnsureJoinedParams struct {
-	IgnoreCache bool
-	BotOverride *mautrix.Client
-	Via         []string
+	IgnoreCache  bool
+	BotOverride  *mautrix.Client
+	Via          []string
+	ExtraContent map[string]any
 }
 
 func (intent *IntentAPI) EnsureJoined(ctx context.Context, roomID id.RoomID, extra ...EnsureJoinedParams) error {
@@ -136,11 +138,38 @@ func (intent *IntentAPI) EnsureJoined(ctx context.Context, roomID id.RoomID, ext
 		return fmt.Errorf("failed to ensure joined: %w", err)
 	}
 
-	var resp *mautrix.RespJoinRoom
+	useCustomMember := intent.IsCustomPuppet || len(params.ExtraContent) > 0
+	var joinContent *event.MemberEventContent
+	sendJoin := func() (id.RoomID, error) {
+		if useCustomMember {
+			if joinContent == nil {
+				joinContent = &event.MemberEventContent{Membership: event.MembershipJoin}
+				if err := intent.fillMemberContent(ctx, roomID, intent.UserID, joinContent); err != nil {
+					return "", err
+				}
+			}
+			_, err := intent.SendStateEvent(ctx, roomID, event.StateMember, intent.UserID.String(), &event.Content{
+				Parsed: joinContent,
+				Raw:    maps.Clone(params.ExtraContent),
+			})
+			return roomID, err
+		}
+		resp, err := intent.Client.JoinRoomByID(ctx, roomID)
+		if err != nil {
+			return "", err
+		}
+		return resp.RoomID, nil
+	}
+
+	var joinedRoomID id.RoomID
 	if len(params.Via) > 0 {
+		var resp *mautrix.RespJoinRoom
 		resp, err = intent.JoinRoom(ctx, roomID.String(), &mautrix.ReqJoinRoom{Via: params.Via})
+		if err == nil {
+			joinedRoomID = resp.RoomID
+		}
 	} else {
-		resp, err = intent.JoinRoomByID(ctx, roomID)
+		joinedRoomID, err = sendJoin()
 	}
 	if err != nil {
 		bot := intent.bot
@@ -151,14 +180,23 @@ func (intent *IntentAPI) EnsureJoined(ctx context.Context, roomID id.RoomID, ext
 			return fmt.Errorf("failed to ensure joined: %w", err)
 		}
 		var inviteErr error
-		if intent.IsCustomPuppet {
+		if useCustomMember {
+			if joinContent == nil {
+				joinContent = &event.MemberEventContent{Membership: event.MembershipJoin}
+				if fillErr := intent.fillMemberContent(ctx, roomID, intent.UserID, joinContent); fillErr != nil {
+					return fmt.Errorf("failed to fill member content for invite in ensure joined: %w", fillErr)
+				}
+			}
+			inviteContent := *joinContent
+			inviteContent.Membership = event.MembershipInvite
+			inviteExtra := maps.Clone(params.ExtraContent)
+			if inviteExtra == nil {
+				inviteExtra = make(map[string]any)
+			}
+			inviteExtra["fi.mau.will_auto_accept"] = true
 			_, inviteErr = bot.SendStateEvent(ctx, roomID, event.StateMember, intent.UserID.String(), &event.Content{
-				Raw: map[string]any{
-					"fi.mau.will_auto_accept": true,
-				},
-				Parsed: &event.MemberEventContent{
-					Membership: event.MembershipInvite,
-				},
+				Raw:    inviteExtra,
+				Parsed: &inviteContent,
 			})
 		} else {
 			_, inviteErr = bot.InviteUser(ctx, roomID, &mautrix.ReqInviteUser{
@@ -168,12 +206,16 @@ func (intent *IntentAPI) EnsureJoined(ctx context.Context, roomID id.RoomID, ext
 		if inviteErr != nil {
 			return fmt.Errorf("failed to invite in ensure joined: %w", inviteErr)
 		}
-		resp, err = intent.JoinRoomByID(ctx, roomID)
+		joinedRoomID, err = sendJoin()
 		if err != nil {
 			return fmt.Errorf("failed to ensure joined after invite: %w", err)
 		}
 	}
-	err = intent.as.StateStore.SetMembership(ctx, resp.RoomID, intent.UserID, event.MembershipJoin)
+	if joinContent != nil && (joinContent.Displayname != "" || joinContent.AvatarURL != "") {
+		err = intent.as.StateStore.SetMember(ctx, joinedRoomID, intent.UserID, joinContent)
+	} else {
+		err = intent.as.StateStore.SetMembership(ctx, joinedRoomID, intent.UserID, event.MembershipJoin)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to set membership in state store: %w", err)
 	}
@@ -289,38 +331,50 @@ func (intent *IntentAPI) State(ctx context.Context, roomID id.RoomID) (mautrix.R
 	return intent.Client.State(ctx, roomID)
 }
 
+func (intent *IntentAPI) fillMemberContent(ctx context.Context, roomID id.RoomID, target id.UserID, content *event.MemberEventContent) error {
+	var memberContent *event.MemberEventContent
+	if intent.as.GetProfile != nil {
+		memberContent = intent.as.GetProfile(target, roomID)
+	}
+	if memberContent == nil {
+		var err error
+		memberContent, err = intent.as.StateStore.TryGetMember(ctx, roomID, target)
+		if err != nil {
+			return fmt.Errorf("failed to get old member content from state store: %w", err)
+		}
+		if memberContent != nil && memberContent.Displayname == "" && memberContent.AvatarURL == "" {
+			memberContent = nil
+		}
+	}
+	if memberContent == nil {
+		profile, err := intent.GetProfile(ctx, target)
+		if err != nil {
+			intent.Log.Debug().Err(err).
+				Str("target_user_id", target.String()).
+				Str("membership", string(content.Membership)).
+				Msg("Failed to get profile to fill new membership event")
+		} else {
+			content.Displayname = profile.DisplayName
+			content.AvatarURL = profile.AvatarURL.CUString()
+		}
+	} else {
+		content.Displayname = memberContent.Displayname
+		content.AvatarURL = memberContent.AvatarURL
+	}
+	return nil
+}
+
 func (intent *IntentAPI) SendCustomMembershipEvent(ctx context.Context, roomID id.RoomID, target id.UserID, membership event.Membership, reason string, extraContent ...map[string]any) (*mautrix.RespSendEvent, error) {
 	content := &event.MemberEventContent{
 		Membership: membership,
 		Reason:     reason,
 	}
-	memberContent, err := intent.as.StateStore.TryGetMember(ctx, roomID, target)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get old member content from state store: %w", err)
-	} else if memberContent == nil {
-		if intent.as.GetProfile != nil {
-			memberContent = intent.as.GetProfile(target, roomID)
-		}
-		if memberContent == nil {
-			profile, err := intent.GetProfile(ctx, target)
-			if err != nil {
-				intent.Log.Debug().Err(err).
-					Str("target_user_id", target.String()).
-					Str("membership", string(membership)).
-					Msg("Failed to get profile to fill new membership event")
-			} else {
-				content.Displayname = profile.DisplayName
-				content.AvatarURL = profile.AvatarURL.CUString()
-			}
-		}
-	}
-	if memberContent != nil {
-		content.Displayname = memberContent.Displayname
-		content.AvatarURL = memberContent.AvatarURL
+	if err := intent.fillMemberContent(ctx, roomID, target, content); err != nil {
+		return nil, err
 	}
 	var extra map[string]any
 	if len(extraContent) > 0 {
-		extra = extraContent[0]
+		extra = maps.Clone(extraContent[0])
 	}
 	return intent.SendStateEvent(ctx, roomID, event.StateMember, target.String(), &event.Content{
 		Parsed: content,
