@@ -33,8 +33,6 @@ type ResolveOpts struct {
 	// RoomVersion overrides the room version to use for this resolution.
 	// If not supplied, will be inferred from the create event instead.
 	RoomVersion id.RoomVersion
-	// Deprecated: unused & inferred from the create event
-	RoomID id.RoomID
 	// FetchEvent is a lambda to fetch a single event.
 	// It should return a nil PDU if the event doesn't exist, and the error should only ever be non-nil if the event
 	// could not be fetched due to an abnormal problem (such as database error).
@@ -44,8 +42,9 @@ type ResolveOpts struct {
 }
 
 var (
-	ErrNoCreateEvent      = errors.New("room create event did not appear in unconflicted state map")
-	ErrMissingCreateEvent = errors.New("failed to fetch room create event")
+	ErrNoCreateEvent          = errors.New("room create event did not appear in unconflicted state map")
+	ErrMissingCreateEvent     = errors.New("failed to fetch room create event")
+	ErrUnsupportedRoomVersion = errors.New("unsupported room version")
 )
 
 type StateMap map[pdu.StateKey]id.EventID
@@ -239,12 +238,17 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 }
 
 func assertSupportedAlgo(v id.RoomVersion) error {
+	if !v.IsKnown() {
+		return fmt.Errorf(
+			"%w: unknow version %q", ErrUnsupportedRoomVersion, v,
+		)
+	}
 	switch v.StateResVersion() {
 	case id.StateResV2, id.StateResV2_1:
 		return nil
 	default:
 		return fmt.Errorf(
-			"unsupported room version (algorithm version %d): %v", v.StateResVersion(), v,
+			"%w %q, algorithm %d", ErrUnsupportedRoomVersion, v, v.StateResVersion(),
 		)
 	}
 }
