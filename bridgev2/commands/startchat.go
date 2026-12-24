@@ -130,8 +130,8 @@ var CommandCreateGroup = &FullHandler{
 	Aliases: []string{"create"},
 	Help: HelpMeta{
 		Section:     HelpSectionChats,
-		Description: "Create a new group chat for the current Matrix room",
-		Args:        "[_group type_]",
+		Description: "Create a new group chat for the current Matrix room, or in a new room if a name and participants are given",
+		Args:        "[_group type_] [\"_name_\" <_participants..._>]",
 	},
 	RequiresLogin:      true,
 	NetworkAPI:         NetworkAPIImplements[bridgev2.GroupCreatingNetworkAPI],
@@ -148,26 +148,36 @@ func getState[T any](ctx context.Context, roomID id.RoomID, evtType event.Type, 
 	return
 }
 
-func fnCreateGroup(ce *Event) {
-	if alreadyBridged(ce) {
-		return
+func getGroupParamsFromArgs(ce *Event, login *bridgev2.UserLogin, name, participants string) *bridgev2.GroupCreateParams {
+	params := &bridgev2.GroupCreateParams{
+		Name: &event.RoomNameEventContent{Name: name},
 	}
-	login, api, remainingArgs := getClientForStartingChat[bridgev2.GroupCreatingNetworkAPI](ce, "creating group")
-	if api == nil {
-		return
+	for _, identifier := range strings.Fields(participants) {
+		resp, err := provisionutil.ResolveIdentifier(ce.Ctx, login, identifier, false)
+		if err != nil {
+			ce.Reply("Failed to resolve %s: %v", format.SafeMarkdownCode(identifier), err)
+			return nil
+		} else if resp == nil {
+			ce.Reply("Identifier %s not found", format.SafeMarkdownCode(identifier))
+			return nil
+		}
+		params.Participants = append(params.Participants, resp.ID)
 	}
+	return params
+}
+
+func getGroupParamsFromRoom(ce *Event) *bridgev2.GroupCreateParams {
 	stateProvider, ok := ce.Bridge.Matrix.(bridgev2.MatrixConnectorWithArbitraryRoomState)
 	if !ok {
 		ce.Reply("Matrix connector doesn't support fetching room state")
-		return
+		return nil
 	}
 	members, err := ce.Bridge.Matrix.GetMembers(ce.Ctx, ce.RoomID)
 	if err != nil {
 		ce.Log.Err(err).Msg("Failed to get room members for group creation")
 		ce.Reply("Failed to get room members: %v", err)
-		return
+		return nil
 	}
-	caps := ce.Bridge.Network.GetCapabilities()
 	params := &bridgev2.GroupCreateParams{
 		Username:     "",
 		Participants: make([]networkid.UserID, 0, len(members)-2),
@@ -206,7 +216,36 @@ func fnCreateGroup(ce *Event) {
 	if !hasNetworkAPIWithUserID {
 		ce.Log.Warn().Msg("Network connector doesn't support adding other logged-in users to newly created groups. Some Matrix users were not considered as initial members.")
 	}
+	return params
+}
 
+func fnCreateGroup(ce *Event) {
+	if alreadyBridged(ce) {
+		return
+	}
+	login, api, remainingArgs := getClientForStartingChat[bridgev2.GroupCreatingNetworkAPI](ce, "creating group")
+	if api == nil {
+		return
+	}
+	parts := strings.SplitN(strings.Join(remainingArgs, " "), `"`, 3)
+	if len(parts) == 3 {
+		remainingArgs = strings.Fields(parts[0])
+	}
+	if len(remainingArgs) > 1 {
+		ce.Reply("Usage: `$cmdprefix create-group [group type] [\"name\" <participants...>]`")
+		return
+	}
+	var params *bridgev2.GroupCreateParams
+	if len(parts) == 3 {
+		params = getGroupParamsFromArgs(ce, login, parts[1], parts[2])
+	} else {
+		params = getGroupParamsFromRoom(ce)
+	}
+	if params == nil {
+		return
+	}
+
+	caps := ce.Bridge.Network.GetCapabilities()
 	if len(caps.Provisioning.GroupCreation) == 0 {
 		ce.Reply("No group creation types defined in network capabilities")
 		return
@@ -236,7 +275,7 @@ func fnCreateGroup(ce *Event) {
 		}
 		postfix += "\n\nFailed to add some participants:\n" + strings.Join(failedParticipantsStrings, "\n")
 	}
-	ce.Reply("Successfully created group %s%s", format.SafeMarkdownCode(resp.ID), postfix)
+	ce.Reply("Successfully created group %s: %s%s", format.SafeMarkdownCode(resp.ID), format.MarkdownMentionRoomID(resp.Portal.Name, resp.MXID), postfix)
 }
 
 var CommandCreatePortal = &FullHandler{
