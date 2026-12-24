@@ -18,6 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.mau.fi/util/exmaps"
 	"go.mau.fi/util/random"
+
 	"maunium.net/go/mautrix/event"
 
 	"maunium.net/go/mautrix/federation/pdu"
