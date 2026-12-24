@@ -194,7 +194,6 @@ func performIncrementalStateResolution(
 			stateSets,
 			ResolveOpts{
 				RoomVersion: testRoomVersion,
-				RoomID:      room1,
 				FetchEvent: func(_ context.Context, eventID id.EventID) (*pdu.PDU, error) {
 					return eventMap[eventID], nil
 				},
