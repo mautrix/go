@@ -18,6 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.mau.fi/util/exmaps"
 	"go.mau.fi/util/random"
+	"maunium.net/go/mautrix/event"
 
 	"maunium.net/go/mautrix/federation/pdu"
 	"maunium.net/go/mautrix/id"
@@ -52,18 +53,6 @@ type StateMap map[pdu.StateKey]id.EventID
 //
 // Spec: https://spec.matrix.org/v1.17/rooms/v12/#state-resolution
 //
-// # Errors
-//
-// Resolve typically doesn't resolve errors unless something is very wrong. Here's an exhaustive list:
-//
-// ErrInvalidResolutionOptions: An option in `opts` was wrong in some capacity.
-//
-// ErrNoCreateEvent: There were conflicting events, but `m.room.create` was not present in the unconflicted set.
-//
-// ErrMissingCreateEvent: The `m.room.create` event could not be fetched by `opts.FetchEvent`.
-//
-// ErrBadCreateEvent: The `m.room.create` event was catastrophically invalid or malformed somehow.
-//
 // # Logging
 //
 // Resolve will emit logs via the standard zerolog.Logger returned by zerolog.Ctx on the ctx. All logs will be at
@@ -97,7 +86,7 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		// No conflicts, nothing to do.
 		return unconflicted, nil
 	}
-	createEventID, ok := unconflicted[pdu.StateKey{Type: "m.room.create"}]
+	createEventID, ok := unconflicted[pdu.StateKey{Type: event.StateCreate.Type}]
 	if !ok {
 		return nil, ErrNoCreateEvent
 	}
@@ -136,12 +125,11 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		Int("full_conflicted_set_len", fullConflictedSet.Size()).
 		Msg("Calculated full conflicted set")
 
-	// 1. Select the set X of all power events that appear in the full conflicted set. For each such power event P,
-	// enlarge X by adding the events in the auth chain of P which also belong to the full conflicted set.
+	// 1. Select the set X of all power events that appear in the full conflicted set.
 	logger.Trace().Msg("Calculating conflicted power events")
-	powerEvents := make(exmaps.Set[id.EventID])
+	powerSet := make(exmaps.Set[id.EventID])
 	for eventID := range fullConflictedSet {
-		if powerEvents.Has(eventID) {
+		if powerSet.Has(eventID) {
 			continue
 		}
 		evt, err := opts.FetchEvent(ctx, eventID)
@@ -154,27 +142,29 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		}
 		if isPowerEvent(evt) {
 			logger.Trace().Stringer("fcs_event_id", eventID).Msg("Power event in FCS")
-			powerEvents.Add(eventID)
+			powerSet.Add(eventID)
 		} else {
 			logger.Trace().Stringer("fcs_event_id", eventID).Msg("Non-power event in FCS")
 		}
 	}
-	for _, powerEventID := range powerEvents.AsList() {
+	// For each such power event P, enlarge X by adding the events in the auth chain of P which also belong to the
+	// full conflicted set.
+	for _, powerEventID := range powerSet.AsList() {
 		chain, err := authChain(ctx, powerEventID, opts.FetchEvent, authChainMemo)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch auth chain for power event %s: %w", powerEventID, err)
 		}
 		for _, authEventID := range chain {
 			if fullConflictedSet.Has(authEventID) {
-				powerEvents.Add(authEventID)
+				powerSet.Add(authEventID)
 			}
 		}
 	}
-	logger.Trace().Int("power_events_count", powerEvents.Size()).Msg("Calculated conflicted power events")
+	logger.Trace().Int("power_events_count", powerSet.Size()).Msg("Calculated conflicted power events")
 
 	// 1. Sort X into a list using the reverse topological power ordering.
 	logger.Trace().Msg("Performing reverse topological power sort on power events")
-	sortedPowerEvents, err := ReverseTopologicalPowerSort(ctx, opts.RoomVersion, powerEvents.AsList(), opts.FetchEvent)
+	sortedPowerEvents, err := ReverseTopologicalPowerSort(ctx, opts.RoomVersion, powerSet.AsList(), opts.FetchEvent)
 	if err != nil {
 		return nil, err
 	}
@@ -194,11 +184,11 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 	}
 
 	logger.Trace().Msg("Calculating partial state")
-	_, err = iterativeAuthChecks(ctx, sortedPowerEvents, state, &opts)
+	err = iterativeAuthChecks(ctx, sortedPowerEvents, state, &opts)
 	if err != nil {
 		return nil, err
 	}
-	currentPowerLevelsID := state[pdu.StateKey{Type: "m.room.power_levels"}]
+	currentPowerLevelsID := state[pdu.StateKey{Type: event.StatePowerLevels.Type}]
 	var currentPowerLevels *pdu.PDU
 	if currentPowerLevelsID != "" {
 		currentPowerLevels, err = opts.FetchEvent(ctx, currentPowerLevelsID)
@@ -210,9 +200,9 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 
 	// 3. Take all remaining events that weren’t picked in step 1 and order them by the mainline ordering based on the
 	// power level in the partially resolved state obtained in step 2.
-	leftOver := setDifference(fullConflictedSet, powerEvents)
+	leftOver := setDifference(fullConflictedSet, powerSet)
 	logger.Trace().Int("left_over_len", leftOver.Size()).Msg("Ordering left over events")
-	leftOverSorted, err := MainlineOrdering(ctx, leftOver.AsList(), currentPowerLevels, &opts)
+	leftOverSorted, err := mainlineOrdering(ctx, leftOver.AsList(), currentPowerLevels, &opts)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +211,7 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 	// 4. Apply the iterative auth checks algorithm on the partial resolved state and the list of events from the
 	// previous step.
 	logger.Trace().Msg("Resolving full state")
-	_, err = iterativeAuthChecks(ctx, leftOverSorted, state, &opts)
+	err = iterativeAuthChecks(ctx, leftOverSorted, state, &opts)
 	if err != nil {
 		return nil, err
 	}

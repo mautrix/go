@@ -43,9 +43,6 @@ func conflictedStateSubgraph(
 			continue
 		}
 		fetched.Add(current)
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 
 		evt, err := fetchEvent(ctx, current)
 		if err != nil {

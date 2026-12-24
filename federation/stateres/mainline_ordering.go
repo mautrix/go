@@ -66,10 +66,10 @@ func mainlineSort(
 	return slices.SortedStableFunc(slices.Values(eventIDs), key), nil
 }
 
-// MainlineOrdering sorts the given slice of event IDs based on their mainline position.
+// mainlineOrdering sorts the given slice of event IDs based on their mainline position.
 //
 // See also: https://spec.matrix.org/v1.17/rooms/v12/#definitions
-func MainlineOrdering(
+func mainlineOrdering(
 	ctx context.Context,
 	eventIDs []id.EventID,
 	powerLevelEvent *pdu.PDU,
