@@ -34,7 +34,7 @@ func (ul *UserLogin) MarkInPortal(ctx context.Context, portal *Portal) {
 	if portal.MXID != "" {
 		dp := ul.User.DoublePuppet(ctx)
 		if dp != nil {
-			err = dp.EnsureJoined(ctx, portal.MXID)
+			err = dp.EnsureJoined(ctx, portal.MXID, EnsureJoinedParams{ExcludeFromTimeline: true})
 			if err != nil {
 				zerolog.Ctx(ctx).Err(err).Msg("Failed to ensure double puppet is joined to portal")
 			}

@@ -147,6 +147,24 @@ func (br *Connector) Init(bridge *bridgev2.Bridge) {
 	br.AS.IntentCacheSize = 2048
 	br.AS.Log = bridge.Log
 	br.AS.StateStore = br.StateStore
+	br.AS.GetProfile = func(userID id.UserID, _ id.RoomID) *event.MemberEventContent {
+		ghostID, ok := br.ParseGhostMXID(userID)
+		if !ok {
+			return nil
+		}
+		ctx := br.Bridge.BackgroundCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		ghost, err := br.Bridge.GetExistingGhostByID(ctx, ghostID)
+		if err != nil || ghost == nil || (ghost.Name == "" && ghost.AvatarMXC == "") {
+			return nil
+		}
+		return &event.MemberEventContent{
+			Displayname: ghost.Name,
+			AvatarURL:   ghost.AvatarMXC,
+		}
+	}
 	br.EventProcessor = appservice.NewEventProcessor(br.AS)
 	if !br.Config.AppService.AsyncTransactions {
 		br.EventProcessor.ExecMode = appservice.Sync
