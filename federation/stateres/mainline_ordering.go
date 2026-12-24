@@ -82,10 +82,12 @@ func mainlineOrdering(
 		// No power level event, just return events in lexicographical order
 		return mainlineSort(ctx, eventIDs, opts.FetchEvent, make(map[id.EventID]int))
 	}
+
 	ml0eventID, err := powerLevelEvent.GetEventID(opts.RoomVersion)
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate the event ID of power level index 0: %w", err)
 	}
+
 	mainline := []id.EventID{ml0eventID}
 	seen := make(exmaps.Set[id.EventID])
 	var walk func(id.EventID) error
@@ -134,6 +136,7 @@ func mainlineOrdering(
 	for idx, eventID := range mainline {
 		mainlineDepths[eventID] = min(idx, math.MaxInt-1)
 	}
+
 	// Find the closest mainline depth
 	var closestMainline func(id.EventID) (int, error)
 	closestMainline = func(eID id.EventID) (int, error) {
@@ -165,6 +168,7 @@ func mainlineOrdering(
 		}
 		return math.MaxInt, nil
 	}
+
 	for _, eventID := range eventIDs {
 		depths[eventID], err = closestMainline(eventID)
 		if err != nil {
