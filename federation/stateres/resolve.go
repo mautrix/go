@@ -123,7 +123,8 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 	}
 
 	logger.Trace().Int("state_set_count", len(incoming)).Msg("Calculating auth difference")
-	authDiff, err := authDifference(ctx, incoming, opts.FetchEvent)
+	authChainMemo := make(map[id.EventID][]id.EventID)
+	authDiff, err := authDifference(ctx, incoming, opts.FetchEvent, authChainMemo)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +160,7 @@ func Resolve(ctx context.Context, incoming []StateMap, opts ResolveOpts) (final 
 		}
 	}
 	for _, powerEventID := range powerEvents.AsList() {
-		chain, err := authChain(ctx, powerEventID, opts.FetchEvent)
+		chain, err := authChain(ctx, powerEventID, opts.FetchEvent, authChainMemo)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch auth chain for power event %s: %w", powerEventID, err)
 		}

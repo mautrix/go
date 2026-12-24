@@ -8,10 +8,9 @@ package stateres
 
 import (
 	"context"
+	"slices"
 
 	"go.mau.fi/util/exmaps"
-
-	"maunium.net/go/mautrix/federation/pdu"
 
 	"maunium.net/go/mautrix/id"
 )
@@ -19,36 +18,41 @@ import (
 // authChain recursively calculates the auth chain for a given event (i.e. every auth event leading up to it).
 //
 // See: https://spec.matrix.org/v1.17/rooms/v12/#definitions.
-func authChain(ctx context.Context, eventID id.EventID, fetchEvent FetchEventFunc) ([]id.EventID, error) {
-	root, err := fetchEvent(ctx, eventID)
-	if err != nil || root == nil {
-		return nil, err
+func authChain(
+	ctx context.Context,
+	eventID id.EventID,
+	fetchEvent FetchEventFunc,
+	memo map[id.EventID][]id.EventID,
+) ([]id.EventID, error) {
+	if memo == nil {
+		memo = make(map[id.EventID][]id.EventID)
 	}
-	chain := make(exmaps.Set[id.EventID])
+	if chain, ok := memo[eventID]; ok {
+		return chain, nil
+	}
 
-	var walker func(evt *pdu.PDU) error
-	walker = func(evt *pdu.PDU) error {
-		for _, aeid := range evt.AuthEvents {
-			if chain.Has(aeid) {
-				continue
-			}
-			ae, err := fetchEvent(ctx, aeid)
-			if err != nil {
-				return err
-			}
-			if ae == nil {
-				continue
-			}
-			chain.Add(aeid)
-			if err := walker(ae); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	err = walker(root)
+	evt, err := fetchEvent(ctx, eventID)
 	if err != nil {
 		return nil, err
 	}
-	return chain.AsList(), nil
+	if evt == nil {
+		memo[eventID] = nil
+		return nil, nil
+	}
+
+	chain := make(exmaps.Set[id.EventID])
+	for _, authEventID := range evt.AuthEvents {
+		authChainResult, err := authChain(ctx, authEventID, fetchEvent, memo)
+		if err != nil {
+			return nil, err
+		}
+		if authChainResult == nil {
+			continue
+		}
+		chain.Add(authEventID)
+		chain.AddSeq(slices.Values(authChainResult))
+	}
+	authEvents := chain.AsList()
+	memo[eventID] = authEvents
+	return authEvents, nil
 }

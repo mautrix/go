@@ -36,7 +36,7 @@ func TestAuthDifferenceGroupsAuthChainsByStateSet(t *testing.T) {
 
 	got, err := authDifference(t.Context(), stateSets, func(_ context.Context, eventID id.EventID) (*pdu.PDU, error) {
 		return events[eventID], nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

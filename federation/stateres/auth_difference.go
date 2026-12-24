@@ -21,24 +21,18 @@ import (
 // Each state set's auth chain is the union of the auth chains of all events in that state set.
 //
 // See: https://spec.matrix.org/v1.17/rooms/v12/#definitions.
-func authDifference(ctx context.Context, stateSets []StateMap, fetchEvent FetchEventFunc) ([]id.EventID, error) {
+func authDifference(ctx context.Context, stateSets []StateMap, fetchEvent FetchEventFunc, authChainMemo map[id.EventID][]id.EventID) ([]id.EventID, error) {
 	if len(stateSets) == 0 {
 		return nil, nil
 	}
 
 	var union, intersection exmaps.Set[id.EventID]
-	chains := make(map[id.EventID][]id.EventID, len(stateSets))
 	for i, stateSet := range stateSets {
 		stateChain := make(exmaps.Set[id.EventID])
 		for _, eventID := range stateSet {
-			chain, ok := chains[eventID]
-			if !ok {
-				var err error
-				chain, err = authChain(ctx, eventID, fetchEvent)
-				if err != nil {
-					return nil, err
-				}
-				chains[eventID] = chain
+			chain, err := authChain(ctx, eventID, fetchEvent, authChainMemo)
+			if err != nil {
+				return nil, err
 			}
 			stateChain.AddSeq(slices.Values(chain))
 		}
