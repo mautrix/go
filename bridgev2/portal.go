@@ -3805,8 +3805,7 @@ func (portal *Portal) sendConvertedEdit(
 			Raw:    part.TopLevelExtra,
 		}
 		if !part.DontBridge {
-			portal.cutOffLongMessage(ctx, wrappedContent)
-			resp, err := intent.SendMessage(ctx, portal.MXID, part.Type, wrappedContent, &MatrixSendExtra{
+			resp, err := portal.sendRemoteEventToMatrix(ctx, source, intent, part.Type, wrappedContent, &MatrixSendExtra{
 				Timestamp:   ts,
 				MessageMeta: part.Part,
 				StreamOrder: streamOrder,
@@ -3835,7 +3834,7 @@ func (portal *Portal) sendConvertedEdit(
 				Redacts: part.MXID,
 			},
 		}
-		resp, err := intent.SendMessage(ctx, portal.MXID, event.EventRedaction, redactContent, &MatrixSendExtra{
+		resp, err := portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventRedaction, redactContent, &MatrixSendExtra{
 			Timestamp: ts,
 		})
 		if err != nil {
@@ -4027,7 +4026,7 @@ func (portal *Portal) handleRemoteReactionSync(ctx context.Context, source *User
 				Msg("Didn't find intent for removing reaction, using bridge bot")
 			intent = portal.Bridge.Bot
 		}
-		_, err = intent.SendMessage(ctx, portal.MXID, event.EventRedaction, &event.Content{
+		_, err = portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventRedaction, &event.Content{
 			Parsed: &event.RedactionEventContent{
 				Redacts: old.MXID,
 			},
@@ -4146,7 +4145,7 @@ func (portal *Portal) handleRemoteReaction(ctx context.Context, source *UserLogi
 		dbMetadata = metaProvider.GetReactionDBMetadata()
 	}
 	if existingReaction != nil {
-		_, err = intent.SendMessage(ctx, portal.MXID, event.EventRedaction, &event.Content{
+		_, err = portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventRedaction, &event.Content{
 			Parsed: &event.RedactionEventContent{
 				Redacts: existingReaction.MXID,
 			},
@@ -4256,7 +4255,7 @@ func (portal *Portal) handleRemoteReactionRemove(ctx context.Context, source *Us
 		}
 	}
 	ts := getEventTS(evt)
-	_, err = intent.SendMessage(ctx, portal.MXID, event.EventRedaction, &event.Content{
+	_, err = portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventRedaction, &event.Content{
 		Parsed: &event.RedactionEventContent{
 			Redacts: targetReaction.MXID,
 		},
@@ -4309,7 +4308,7 @@ func (portal *Portal) handleRemoteMessageRemove(ctx context.Context, source *Use
 	}
 	dontRenderPlaceholderProvider, ok := evt.(RemoteMessageRemoveWithoutPlaceholder)
 	dontRenderPlaceholder := ok && dontRenderPlaceholderProvider.DontRenderPlaceholder()
-	res := portal.redactMessageParts(ctx, targetParts, intent, getEventTS(evt), "", dontRenderPlaceholder)
+	res := redactPortalMessageParts(ctx, portal, source, targetParts, intent, getEventTS(evt), "", dontRenderPlaceholder)
 	if !res.Success {
 		return res
 	}
@@ -4329,13 +4328,26 @@ func (portal *Portal) redactMessageParts(
 	reason string,
 	dontRenderPlaceholder bool,
 ) EventHandlingResult {
+	return redactPortalMessageParts(ctx, portal, nil, parts, intent, ts, reason, dontRenderPlaceholder)
+}
+
+func redactPortalMessageParts(
+	ctx context.Context,
+	portal *Portal,
+	source *UserLogin,
+	parts []*database.Message,
+	intent MatrixAPI,
+	ts time.Time,
+	reason string,
+	dontRenderPlaceholder bool,
+) EventHandlingResult {
 	log := zerolog.Ctx(ctx)
 	var errorList []error
 	for _, part := range parts {
 		if part.HasFakeMXID() {
 			continue
 		}
-		resp, err := intent.SendMessage(ctx, portal.MXID, event.EventRedaction, &event.Content{
+		resp, err := portal.sendRemoteEventToMatrix(ctx, source, intent, event.EventRedaction, &event.Content{
 			Parsed: &event.RedactionEventContent{
 				Redacts:               part.MXID,
 				Reason:                reason,
