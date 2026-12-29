@@ -7,6 +7,7 @@
 package event
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"time"
 
@@ -27,7 +28,8 @@ type Event struct {
 	Redacts   id.EventID `json:"redacts,omitempty"`         // The event ID that was redacted if a m.room.redaction event
 	Unsigned  Unsigned   `json:"unsigned,omitzero"`         // Unsigned content set by own homeserver.
 
-	Sticky *Sticky `json:"msc4354_sticky,omitzero"`
+	UnstableSticky *Sticky `json:"msc4354_sticky,omitzero"`
+	Sticky         *Sticky `json:"sticky,omitzero"`
 
 	Mautrix MautrixInfo `json:"-"`
 
@@ -50,11 +52,15 @@ func (sticky *Sticky) GetDuration() time.Duration {
 	return 0
 }
 
+func (evt *Event) GetSticky() *Sticky {
+	return cmp.Or(evt.Sticky, evt.UnstableSticky)
+}
+
 func (evt *Event) GetStickyUntil() time.Time {
-	if evt == nil || evt.Sticky.GetDuration() == 0 {
+	if evt == nil || evt.GetSticky().GetDuration() == 0 {
 		return time.Time{}
 	}
-	return time.UnixMilli(evt.Timestamp).Add(evt.Sticky.GetDuration())
+	return time.UnixMilli(evt.Timestamp).Add(evt.GetSticky().GetDuration())
 }
 
 type MautrixInfo struct {
