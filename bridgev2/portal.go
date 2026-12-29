@@ -422,9 +422,21 @@ func (portal *Portal) startEventLoop() {
 
 func (portal *Portal) eventLoop() {
 	for {
+		if portal.backgroundCtx.Err() != nil {
+			portal.drainDeletedEvents()
+			return
+		}
 		select {
-		case rawEvt := <-portal.events:
-			if rawEvt == nil {
+		case rawEvt, ok := <-portal.events:
+			if !ok || rawEvt == nil {
+				portal.eventsLock.Lock()
+				portal.eventLoopRunning = false
+				portal.eventsLock.Unlock()
+				return
+			}
+			if portal.backgroundCtx.Err() != nil {
+				portal.finalizeDeletedEvent(rawEvt)
+				portal.drainDeletedEvents()
 				return
 			}
 			portal.eventIdx++
@@ -434,6 +446,7 @@ func (portal *Portal) eventLoop() {
 				portal.handleSingleEventWithDelayLogging(portal.eventIdx, rawEvt)
 			}
 		case <-portal.deleted:
+			portal.drainDeletedEvents()
 			return
 		default:
 			portal.eventsLock.Lock()
@@ -600,10 +613,34 @@ func (portal *Portal) getEventCtxWithLog(rawEvt any, idx int) context.Context {
 func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCallback func(res EventHandlingResult)) {
 	log := zerolog.Ctx(ctx)
 	var res EventHandlingResult
+	var panicErr error
 	defer func() {
 		doneCallback(res)
+	}()
+	if evt, ok := rawEvt.(*portalRemoteEvent); ok {
+		if finalizer, ok := evt.evt.(RemoteEventFinalizer); ok {
+			defer func() {
+				finalRes := res
+				if panicErr != nil {
+					finalRes = EventHandlingResultFailed.WithError(panicErr)
+				}
+				func() {
+					defer func() {
+						if pv := recover(); pv != nil {
+							log.Err(exerrors.RecoverToError(pv)).
+								Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+								Msg("Finalizer panicked")
+						}
+					}()
+					finalizer.Finalize(ctx, portal, finalRes)
+				}()
+			}()
+		}
+	}
+	defer func() {
 		if v := recover(); v != nil {
 			err := exerrors.RecoverToError(v)
+			panicErr = err
 			stack := debug.Stack()
 			log.Err(err).
 				Bytes(zerolog.ErrorStackFieldName, stack).
@@ -6446,6 +6483,59 @@ func (portal *Portal) unlockedDeleteCache() {
 		portal.eventsSendLock.Lock()
 		close(portal.events)
 		portal.eventsSendLock.Unlock()
+		portal.eventsLock.Lock()
+		if !portal.eventLoopRunning && len(portal.events) > 0 {
+			portal.eventLoopRunning = true
+			go portal.drainDeletedEvents()
+		}
+		portal.eventsLock.Unlock()
+	}
+}
+
+func (portal *Portal) finalizeDeletedEvent(rawEvt portalEvent) {
+	evt, ok := rawEvt.(*portalRemoteEvent)
+	if !ok {
+		return
+	}
+	finalizer, ok := evt.evt.(RemoteEventFinalizer)
+	if !ok {
+		return
+	}
+	ctx := portal.getEventCtxWithLog(evt, 0)
+	defer func() {
+		if v := recover(); v != nil {
+			zerolog.Ctx(ctx).Err(exerrors.RecoverToError(v)).
+				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+				Msg("Finalizer panicked while draining deleted portal events")
+		}
+	}()
+	res := EventHandlingResultIgnored
+	if err := portal.Bridge.BackgroundCtx.Err(); err != nil {
+		res = EventHandlingResultFailed.WithError(fmt.Errorf("bridge shutting down: %w", err))
+	}
+	finalizer.Finalize(ctx, portal, res)
+}
+
+func (portal *Portal) drainDeletedEvents() {
+	for {
+		select {
+		case rawEvt, ok := <-portal.events:
+			if !ok || rawEvt == nil {
+				portal.eventsLock.Lock()
+				portal.eventLoopRunning = false
+				portal.eventsLock.Unlock()
+				return
+			}
+			portal.finalizeDeletedEvent(rawEvt)
+		default:
+			portal.eventsLock.Lock()
+			if len(portal.events) == 0 {
+				portal.eventLoopRunning = false
+				portal.eventsLock.Unlock()
+				return
+			}
+			portal.eventsLock.Unlock()
+		}
 	}
 }
 
