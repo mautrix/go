@@ -235,11 +235,12 @@ func (ul *UserLogin) QueueRemoteEvent(evt RemoteEvent) EventHandlingResult {
 func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandlingResult {
 	evtType := evt.GetType()
 	log := login.Log
+	ctx := log.WithContext(br.BackgroundCtx)
 	if login.deleted.Load() {
 		log.Debug().Stringer("event_type", evtType).Msg("Dropping remote event from deleted login")
+		finalizeRemoteEvent(ctx, nil, evt, EventHandlingResultIgnored)
 		return EventHandlingResultIgnored
 	}
-	ctx := log.WithContext(br.BackgroundCtx)
 	maybeUncertain, ok := evt.(RemoteEventWithUncertainPortalReceiver)
 	isUncertain := ok && maybeUncertain.PortalReceiverIsUncertain()
 	maybeOnlyExisting, ok := evt.(RemoteEventForExistingPortalsOnly)
@@ -265,7 +266,9 @@ func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandl
 	if err != nil {
 		log.Err(err).Object("portal_key", key).Bool("uncertain_receiver", isUncertain).
 			Msg("Failed to get portal to handle remote event")
-		return EventHandlingResultFailed.WithError(fmt.Errorf("failed to get portal: %w", err))
+		res := EventHandlingResultFailed.WithError(fmt.Errorf("failed to get portal: %w", err))
+		finalizeRemoteEvent(ctx, nil, evt, res)
+		return res
 	} else if portal == nil {
 		level := zerolog.WarnLevel
 		if onlyForExisting {
@@ -277,6 +280,7 @@ func (br *Bridge) QueueRemoteEvent(login *UserLogin, evt RemoteEvent) EventHandl
 			Bool("uncertain_receiver", isUncertain).
 			Bool("only_for_existing", onlyForExisting).
 			Msg("Portal not found to handle remote event")
+		finalizeRemoteEvent(ctx, nil, evt, EventHandlingResultIgnored)
 		return EventHandlingResultIgnored
 	}
 	switch evtType {

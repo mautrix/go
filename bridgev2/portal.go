@@ -359,12 +359,54 @@ func (br *Bridge) GetExistingPortalByKey(ctx context.Context, key networkid.Port
 	return br.loadPortal(ctx, db, err, nil)
 }
 
+func (portal *Portal) deletedEventResult() EventHandlingResult {
+	if err := portal.Bridge.BackgroundCtx.Err(); err != nil {
+		return EventHandlingResultFailed.WithError(fmt.Errorf("bridge shutting down: %w", err))
+	}
+	return EventHandlingResultIgnored
+}
+
+func (portal *Portal) sendToEventChannel(ctx context.Context, evt portalEvent) bool {
+	portal.eventsSendLock.RLock()
+	defer portal.eventsSendLock.RUnlock()
+	if portal.backgroundCtx.Err() != nil {
+		return false
+	}
+	select {
+	case portal.events <- evt:
+		portal.startEventLoop()
+		return true
+	case <-portal.deleted:
+		return false
+	default:
+		zerolog.Ctx(ctx).Warn().
+			Str("portal_id", string(portal.ID)).
+			Msg("Portal event channel is full, queue will block")
+		for {
+			select {
+			case portal.events <- evt:
+				portal.startEventLoop()
+				return true
+			case <-portal.deleted:
+				return false
+			case <-time.After(1 * time.Minute):
+				prevLogAt := portal.channelFullLogged.Load()
+				now := time.Now().Unix()
+				if prevLogAt+55 < now && portal.channelFullLogged.CompareAndSwap(prevLogAt, now) {
+					zerolog.Ctx(ctx).Warn().
+						Str("portal_id", string(portal.ID)).
+						Msg("Portal event channel is still full")
+				}
+			}
+		}
+	}
+}
+
 func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHandlingResult {
 	if portal.backgroundCtx.Err() != nil {
-		if portal.Bridge.BackgroundCtx.Err() != nil {
-			return EventHandlingResultFailed.WithError(fmt.Errorf("bridge shutting down: %w", portal.Bridge.BackgroundCtx.Err()))
-		}
-		return EventHandlingResultIgnored
+		res := portal.deletedEventResult()
+		portal.finalizeDroppedEvent(evt, res)
+		return res
 	}
 	if portal.Bridge.Config.PortalEventBuffer == 0 {
 		portal.eventsLock.Lock()
@@ -375,39 +417,12 @@ func (portal *Portal) queueEvent(ctx context.Context, evt portalEvent) EventHand
 		if portal.events == nil {
 			panic(fmt.Errorf("queueEvent into uninitialized portal %s", portal.PortalKey))
 		}
-		portal.eventsSendLock.RLock()
-		defer portal.eventsSendLock.RUnlock()
-		if portal.backgroundCtx.Err() != nil {
-			return EventHandlingResultIgnored
-		}
-		select {
-		case portal.events <- evt:
-			portal.startEventLoop()
+		if portal.sendToEventChannel(ctx, evt) {
 			return EventHandlingResultQueued
-		case <-portal.deleted:
-			return EventHandlingResultIgnored
-		default:
-			zerolog.Ctx(ctx).Warn().
-				Str("portal_id", string(portal.ID)).
-				Msg("Portal event channel is full, queue will block")
-			for {
-				select {
-				case portal.events <- evt:
-					portal.startEventLoop()
-					return EventHandlingResultQueued
-				case <-portal.deleted:
-					return EventHandlingResultIgnored
-				case <-time.After(1 * time.Minute):
-					prevLogAt := portal.channelFullLogged.Load()
-					now := time.Now().Unix()
-					if prevLogAt+55 < now && portal.channelFullLogged.CompareAndSwap(prevLogAt, now) {
-						zerolog.Ctx(ctx).Warn().
-							Str("portal_id", string(portal.ID)).
-							Msg("Portal event channel is still full")
-					}
-				}
-			}
 		}
+		res := portal.deletedEventResult()
+		portal.finalizeDroppedEvent(evt, res)
+		return res
 	}
 }
 
@@ -435,7 +450,7 @@ func (portal *Portal) eventLoop() {
 				return
 			}
 			if portal.backgroundCtx.Err() != nil {
-				portal.finalizeDeletedEvent(rawEvt)
+				portal.finalizeDroppedEvent(rawEvt, portal.deletedEventResult())
 				portal.drainDeletedEvents()
 				return
 			}
@@ -618,22 +633,13 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 		doneCallback(res)
 	}()
 	if evt, ok := rawEvt.(*portalRemoteEvent); ok {
-		if finalizer, ok := evt.evt.(RemoteEventFinalizer); ok {
+		if _, ok := evt.evt.(RemoteEventFinalizer); ok {
 			defer func() {
 				finalRes := res
 				if panicErr != nil {
 					finalRes = EventHandlingResultFailed.WithError(panicErr)
 				}
-				func() {
-					defer func() {
-						if pv := recover(); pv != nil {
-							log.Err(exerrors.RecoverToError(pv)).
-								Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
-								Msg("Finalizer panicked")
-						}
-					}()
-					finalizer.Finalize(ctx, portal, finalRes)
-				}()
+				finalizeRemoteEvent(ctx, portal, evt.evt, finalRes)
 			}()
 		}
 	}
@@ -6492,28 +6498,43 @@ func (portal *Portal) unlockedDeleteCache() {
 	}
 }
 
-func (portal *Portal) finalizeDeletedEvent(rawEvt portalEvent) {
-	evt, ok := rawEvt.(*portalRemoteEvent)
+func finalizeRemoteEvent(ctx context.Context, portal *Portal, evt RemoteEvent, res EventHandlingResult) {
+	finalizer, ok := evt.(RemoteEventFinalizer)
 	if !ok {
 		return
 	}
-	finalizer, ok := evt.evt.(RemoteEventFinalizer)
-	if !ok {
-		return
-	}
-	ctx := portal.getEventCtxWithLog(evt, 0)
 	defer func() {
 		if v := recover(); v != nil {
 			zerolog.Ctx(ctx).Err(exerrors.RecoverToError(v)).
 				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
-				Msg("Finalizer panicked while draining deleted portal events")
+				Msg("Finalizer panicked")
 		}
 	}()
-	res := EventHandlingResultIgnored
-	if err := portal.Bridge.BackgroundCtx.Err(); err != nil {
-		res = EventHandlingResultFailed.WithError(fmt.Errorf("bridge shutting down: %w", err))
+	finalizer.Finalize(context.WithoutCancel(ctx), portal, res)
+}
+
+func (portal *Portal) finalizeDroppedEvent(rawEvt portalEvent, res EventHandlingResult) {
+	evt, ok := rawEvt.(*portalRemoteEvent)
+	if !ok {
+		return
 	}
-	finalizer.Finalize(ctx, portal, res)
+	if _, ok := evt.evt.(RemoteEventFinalizer); !ok {
+		return
+	}
+	var ctx context.Context
+	defer func() {
+		if v := recover(); v != nil {
+			log := &portal.Log
+			if ctx != nil {
+				log = zerolog.Ctx(ctx)
+			}
+			log.Err(exerrors.RecoverToError(v)).
+				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+				Msg("Finalizer panicked while dropping portal event")
+		}
+	}()
+	ctx = context.WithoutCancel(portal.getEventCtxWithLog(evt, 0))
+	evt.evt.(RemoteEventFinalizer).Finalize(ctx, portal, res)
 }
 
 func (portal *Portal) drainDeletedEvents() {
@@ -6526,7 +6547,7 @@ func (portal *Portal) drainDeletedEvents() {
 				portal.eventsLock.Unlock()
 				return
 			}
-			portal.finalizeDeletedEvent(rawEvt)
+			portal.finalizeDroppedEvent(rawEvt, portal.deletedEventResult())
 		default:
 			portal.eventsLock.Lock()
 			if len(portal.events) == 0 {
