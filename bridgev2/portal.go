@@ -4673,7 +4673,10 @@ func (cdp *childDeleteProxy) AddLogContext(c zerolog.Context) zerolog.Context {
 func (cdp *childDeleteProxy) GetPortalKey() networkid.PortalKey              { return cdp.child }
 func (cdp *childDeleteProxy) ShouldCreatePortal() bool                       { return false }
 func (cdp *childDeleteProxy) PreHandle(ctx context.Context, portal *Portal)  {}
-func (cdp *childDeleteProxy) PostHandle(ctx context.Context, portal *Portal) { cdp.done() }
+func (cdp *childDeleteProxy) PostHandle(ctx context.Context, portal *Portal) {}
+func (cdp *childDeleteProxy) Finalize(ctx context.Context, portal *Portal, res EventHandlingResult) {
+	cdp.done()
+}
 
 func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLogin, evt RemoteChatDelete) EventHandlingResult {
 	log := zerolog.Ctx(ctx)
