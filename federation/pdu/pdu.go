@@ -67,7 +67,8 @@ type PDU struct {
 	Sender         id.UserID                      `json:"sender"`
 	Signatures     map[string]map[id.KeyID]string `json:"signatures,omitzero"`
 	StateKey       *string                        `json:"state_key,omitzero"`
-	Sticky         jsontext.Value                 `json:"msc4354_sticky,omitzero"`
+	UnstableSticky jsontext.Value                 `json:"msc4354_sticky,omitzero"`
+	Sticky         jsontext.Value                 `json:"sticky,omitzero"`
 	Type           string                         `json:"type"`
 	Unsigned       jsontext.Value                 `json:"unsigned,omitzero"`
 	InternalMeta   InternalMeta                   `json:"-"`
@@ -121,6 +122,12 @@ func (pdu *PDU) ToClientEvent(roomVersion id.RoomVersion) (*event.Event, error) 
 		err = json.Unmarshal(pdu.Sticky, &evt.Sticky)
 		if err != nil {
 			return nil, fmt.Errorf("failed to unmarshal sticky flag: %w", err)
+		}
+	}
+	if len(pdu.UnstableSticky) > 0 {
+		err = json.Unmarshal(pdu.UnstableSticky, &evt.UnstableSticky)
+		if err != nil {
+			return nil, fmt.Errorf("failed to unmarshal unstable sticky flag: %w", err)
 		}
 	}
 	if len(pdu.Unsigned) > 0 {

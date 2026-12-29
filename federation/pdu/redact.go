@@ -97,6 +97,7 @@ func (pdu *PDU) Redact(roomVersion id.RoomVersion) *PDU {
 	pdu.Unknown = nil
 	pdu.Unsigned = nil
 	pdu.Sticky = nil
+	pdu.UnstableSticky = nil
 	if roomVersion.UpdatedRedactionRules() {
 		pdu.DeprecatedPrevState = nil
 		pdu.DeprecatedOrigin = nil
