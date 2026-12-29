@@ -73,20 +73,30 @@ func (as *ASIntent) Matrix() *appservice.IntentAPI {
 	return api
 }
 
+var excludeFromTimelineExtra = map[string]any{
+	"com.beeper.exclude_from_timeline": true,
+}
+
 func (as *ASIntent) SendMessage(ctx context.Context, roomID id.RoomID, eventType event.Type, content *event.Content, extra *bridgev2.MatrixSendExtra) (*mautrix.RespSendEvent, error) {
 	if extra == nil {
 		extra = &bridgev2.MatrixSendExtra{}
 	}
+	mx := as.Matrix()
+	if err := mx.EnsureJoined(ctx, roomID, appservice.EnsureJoinedParams{
+		ExtraContent: excludeFromTimelineExtra,
+	}); err != nil {
+		return nil, err
+	}
 	if eventType == event.EventRedaction && !as.Connector.SpecVersions.Supports(mautrix.FeatureRedactSendAsEvent) {
 		parsedContent := content.Parsed.(*event.RedactionEventContent)
-		as.Matrix().AddDoublePuppetValue(content)
+		mx.AddDoublePuppetValue(content)
 		if parsedContent.DontRenderPlaceholder {
 			if content.Raw == nil {
 				content.Raw = make(map[string]any)
 			}
 			content.Raw["com.beeper.dont_render_redacted_placeholder"] = true
 		}
-		return as.Matrix().RedactEvent(ctx, roomID, parsedContent.Redacts, mautrix.ReqRedact{
+		return mx.Client.RedactEvent(ctx, roomID, parsedContent.Redacts, mautrix.ReqRedact{
 			TxnID:  extra.TransactionID,
 			Reason: parsedContent.Reason,
 			Extra:  content.Raw,
@@ -103,11 +113,11 @@ func (as *ASIntent) SendMessage(ctx context.Context, roomID id.RoomID, eventType
 			if as.Connector.Crypto == nil {
 				return nil, fmt.Errorf("room is encrypted, but bridge isn't configured to support encryption")
 			}
-			if as.Matrix().IsCustomPuppet {
+			if mx.IsCustomPuppet {
 				if extra.Timestamp.IsZero() {
-					as.Matrix().AddDoublePuppetValue(content)
+					mx.AddDoublePuppetValue(content)
 				} else {
-					as.Matrix().AddDoublePuppetValueWithTS(content, extra.Timestamp.UnixMilli())
+					mx.AddDoublePuppetValueWithTS(content, extra.Timestamp.UnixMilli())
 				}
 			}
 			err = as.Connector.Crypto.Encrypt(ctx, roomID, eventType, content)
@@ -117,7 +127,7 @@ func (as *ASIntent) SendMessage(ctx context.Context, roomID id.RoomID, eventType
 			eventType = event.EventEncrypted
 		}
 	}
-	return as.Matrix().SendMessageEvent(ctx, roomID, eventType, content, mautrix.ReqSendEvent{Timestamp: extra.Timestamp.UnixMilli(), TransactionID: extra.TransactionID})
+	return mx.Client.SendMessageEvent(ctx, roomID, eventType, mx.AddDoublePuppetValue(content), mautrix.ReqSendEvent{Timestamp: extra.Timestamp.UnixMilli(), TransactionID: extra.TransactionID})
 }
 
 func (as *ASIntent) fillMemberEvent(ctx context.Context, roomID id.RoomID, userID id.UserID, content *event.Content) {
@@ -131,7 +141,7 @@ func (as *ASIntent) fillMemberEvent(ctx context.Context, roomID id.RoomID, userI
 			Stringer("target_user_id", userID).
 			Str("membership", string(targetContent.Membership)).
 			Msg("Failed to get old member content from state store to fill new membership event")
-	} else if memberContent != nil {
+	} else if memberContent != nil && (memberContent.Displayname != "" || memberContent.AvatarURL != "") {
 		targetContent.Displayname = memberContent.Displayname
 		targetContent.AvatarURL = memberContent.AvatarURL
 	} else if ghost, err := as.Connector.Bridge.GetGhostByMXID(ctx, userID); err != nil {
@@ -157,7 +167,17 @@ func (as *ASIntent) SendState(ctx context.Context, roomID id.RoomID, eventType e
 	if eventType == event.StateMember {
 		as.fillMemberEvent(ctx, roomID, id.UserID(stateKey), content)
 	}
-	resp, err = as.Matrix().SendStateEvent(ctx, roomID, eventType, stateKey, content, mautrix.ReqSendEvent{Timestamp: ts.UnixMilli()})
+	mx := as.Matrix()
+	if eventType != event.StateMember || stateKey != string(as.UserID) {
+		if err = mx.EnsureJoined(ctx, roomID, appservice.EnsureJoinedParams{
+			ExtraContent: excludeFromTimelineExtra,
+		}); err != nil {
+			return nil, err
+		}
+	} else if err = mx.EnsureRegistered(ctx); err != nil {
+		return nil, err
+	}
+	resp, err = mx.Client.SendStateEvent(ctx, roomID, eventType, stateKey, mx.AddDoublePuppetValue(content), mautrix.ReqSendEvent{Timestamp: ts.UnixMilli()})
 	if err != nil && eventType == event.StateMember {
 		var httpErr mautrix.HTTPError
 		if errors.As(err, &httpErr) && httpErr.RespError != nil &&
@@ -609,7 +629,11 @@ func (as *ASIntent) EnsureJoined(ctx context.Context, roomID id.RoomID, extra ..
 	if len(extra) > 0 {
 		params = extra[0]
 	}
-	err := as.Matrix().EnsureJoined(ctx, roomID, appservice.EnsureJoinedParams{Via: params.Via})
+	asParams := appservice.EnsureJoinedParams{Via: params.Via}
+	if params.ExcludeFromTimeline {
+		asParams.ExtraContent = excludeFromTimelineExtra
+	}
+	err := as.Matrix().EnsureJoined(ctx, roomID, asParams)
 	if err != nil {
 		return err
 	}
