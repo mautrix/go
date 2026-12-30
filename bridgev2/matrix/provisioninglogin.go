@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -91,6 +92,7 @@ type ProvLogin struct {
 	challengeFor networkid.UserLoginID
 
 	ClientCapabilities bridgev2.ClientCapabilities
+	ClientFingerprints map[string]string
 
 	HTTPLock            sync.Mutex
 	fingerprint         string
@@ -183,12 +185,12 @@ var ErrLoginLost = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_LOST", Err: 
 var ErrNoPendingChallenge = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.NO_PENDING_CHALLENGE", Err: "No pending challenge to resolve", StatusCode: http.StatusNotFound, LoginErrorKind: mautrix.LoginErrorKindAbandoned}
 var ErrLoginAlreadyFinished = bridgev2.RespError{ErrCode: "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED", Err: "Login process was already finished", StatusCode: http.StatusGone}
 
-func (prov *ProvisioningAPI) readClientCapabilities(w http.ResponseWriter, r *http.Request) (bridgev2.ClientCapabilities, bool) {
+func (prov *ProvisioningAPI) readLoginStartRequest(w http.ResponseWriter, r *http.Request) (ReqLoginStart, bool) {
 	var req ReqLoginStart
 	if err := json.UnmarshalRead(r.Body, &req); err != nil && r.Header.Get("Content-Type") == "application/json" && r.ContentLength != 0 {
 		zerolog.Ctx(r.Context()).Err(err).Msg("Failed to decode request body")
 		mautrix.MNotJSON.WithMessage("Failed to decode request body").Write(w)
-		return nil, false
+		return ReqLoginStart{}, false
 	}
 	clientCaps := req.ClientCapabilities
 	if r.URL.Query().Get("client_http") == "1" && !slices.Contains(clientCaps, bridgev2.ClientCapabilityHTTP) {
@@ -202,7 +204,20 @@ func (prov *ProvisioningAPI) readClientCapabilities(w http.ResponseWriter, r *ht
 			return capability == bridgev2.ClientCapabilityWebSocket
 		})
 	}
-	return clientCaps, true
+	req.ClientCapabilities = clientCaps
+	if !clientCaps.Has(bridgev2.ClientCapabilityHTTP) && !clientCaps.Has(bridgev2.ClientCapabilityWebSocket) {
+		req.ClientFingerprints = nil
+	} else if len(req.ClientFingerprints) > 0 {
+		maps.DeleteFunc(req.ClientFingerprints, func(k, v string) bool {
+			return k == "" || v == ""
+		})
+		if len(req.ClientFingerprints) == 0 {
+			req.ClientFingerprints = nil
+		}
+	} else {
+		req.ClientFingerprints = nil
+	}
+	return req, true
 }
 
 func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +225,7 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 	if failed {
 		return
 	}
-	clientCaps, ok := prov.readClientCapabilities(w, r)
+	startReq, ok := prov.readLoginStartRequest(w, r)
 	if !ok {
 		return
 	}
@@ -225,7 +240,7 @@ func (prov *ProvisioningAPI) PostLoginStart(w http.ResponseWriter, r *http.Reque
 		respondWithLoginError(r.Context(), w, err, "Internal error creating login process")
 		return
 	}
-	provLogin := newProvLogin(prov, user, login, clientCaps, overrideLogin, "")
+	provLogin := newProvLogin(prov, user, login, startReq.ClientCapabilities, startReq.ClientFingerprints, overrideLogin, "")
 	prov.loginsLock.Lock()
 	prov.logins[provLogin.ID] = provLogin
 	prov.loginsLock.Unlock()
@@ -240,7 +255,7 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 		ErrNotLoggedIn.Write(w)
 		return
 	}
-	clientCaps, ok := prov.readClientCapabilities(w, r)
+	startReq, ok := prov.readLoginStartRequest(w, r)
 	if !ok {
 		return
 	}
@@ -258,9 +273,9 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 		ErrNoPendingChallenge.Write(w)
 		return
 	}
-	provLogin := newProvLogin(prov, prov.GetUser(r), process, clientCaps, nil, userLogin.ID)
+	provLogin := newProvLogin(prov, prov.GetUser(r), process, startReq.ClientCapabilities, startReq.ClientFingerprints, nil, userLogin.ID)
 	prov.loginsLock.Lock()
-	existing := prov.findChallengeLoginLocked(userLogin.ID, clientCaps)
+	existing := prov.findChallengeLoginLocked(userLogin.ID, startReq.ClientCapabilities, startReq.ClientFingerprints)
 	if existing == nil {
 		prov.logins[provLogin.ID] = provLogin
 	}
@@ -274,13 +289,21 @@ func (prov *ProvisioningAPI) PostLoginChallenge(w http.ResponseWriter, r *http.R
 	prov.startLogin(w, r, provLogin)
 }
 
-func (prov *ProvisioningAPI) findChallengeLoginLocked(loginID networkid.UserLoginID, clientCaps bridgev2.ClientCapabilities) *ProvLogin {
+func (prov *ProvisioningAPI) findChallengeLoginLocked(loginID networkid.UserLoginID, clientCaps bridgev2.ClientCapabilities, clientFingerprints map[string]string) *ProvLogin {
 	for _, login := range prov.logins {
-		if login.challengeFor == loginID && login.Ctx.Err() == nil && !slices.ContainsFunc(login.ClientCapabilities, func(capability bridgev2.ClientCapability) bool {
+		if login.challengeFor != loginID || login.Ctx.Err() != nil {
+			continue
+		}
+		if slices.ContainsFunc(login.ClientCapabilities, func(capability bridgev2.ClientCapability) bool {
 			return !clientCaps.Has(capability)
 		}) {
-			return login
+			continue
 		}
+		if (login.ClientCapabilities.Has(bridgev2.ClientCapabilityHTTP) || login.ClientCapabilities.Has(bridgev2.ClientCapabilityWebSocket)) &&
+			!maps.Equal(login.ClientFingerprints, clientFingerprints) {
+			continue
+		}
+		return login
 	}
 	return nil
 }
@@ -317,6 +340,7 @@ func newProvLogin(
 	user *bridgev2.User,
 	process bridgev2.LoginProcess,
 	clientCaps bridgev2.ClientCapabilities,
+	clientFingerprints map[string]string,
 	override *bridgev2.UserLogin,
 	challengeFor networkid.UserLoginID,
 ) *ProvLogin {
@@ -332,6 +356,7 @@ func newProvLogin(
 		Process:            process,
 		Override:           override,
 		ClientCapabilities: clientCaps,
+		ClientFingerprints: clientFingerprints,
 		Ctx:                ctx,
 		CancelCtx:          cancel,
 
@@ -358,6 +383,7 @@ func (prov *ProvisioningAPI) startLogin(w http.ResponseWriter, r *http.Request, 
 		Str("login_id", loginID).
 		Str("challenge_for", string(provLogin.challengeFor)).
 		Any("client_capabilities", clientCaps).
+		Any("client_fingerprints", provLogin.ClientFingerprints).
 		Msg("Created login process, now starting")
 
 	var rt bridgev2.FingerprintingRoundTripper
@@ -374,6 +400,7 @@ func (prov *ProvisioningAPI) startLogin(w http.ResponseWriter, r *http.Request, 
 		HTTP:               rt,
 		WebSocketHTTP:      wsrt,
 		ClientCapabilities: clientCaps,
+		ClientFingerprints: maps.Clone(provLogin.ClientFingerprints),
 	}, nil)
 	select {
 	case <-ch:

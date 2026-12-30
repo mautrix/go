@@ -427,6 +427,7 @@ type RespLoginFlows struct {
 
 type ReqLoginStart struct {
 	ClientCapabilities bridgev2.ClientCapabilities `json:"client_capabilities,omitempty"`
+	ClientFingerprints map[string]string           `json:"client_fingerprints,omitempty"`
 }
 
 type RespSubmitLogin struct {
