@@ -376,6 +376,8 @@ const (
 	// The site needs the webview's own unmodified user agent, e.g. it rejects anything that looks spoofed.
 	// Takes precedence over other hints.
 	UserAgentHintNative UserAgentHint = "native"
+	// The site needs a Chrome user agent. Combines with desktop; overridden by native.
+	UserAgentHintChrome UserAgentHint = "chrome"
 )
 
 type LoginCookiesParams struct {

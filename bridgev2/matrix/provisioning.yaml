@@ -1275,9 +1275,10 @@ components:
                   Requirements for the user agent the client picks for the webview.
                   `desktop` means the site needs a desktop browser user agent.
                   `native` means the site needs the webview's own unmodified user agent, and takes precedence over other hints.
+                  `chrome` means the site needs a Chrome user agent (combines with `desktop`, overridden by `native`).
                 items:
                   type: string
-                  enum: [ desktop, native ]
+                  enum: [ desktop, native, chrome ]
               wait_for_url_pattern:
                 type: string
                 description: |
