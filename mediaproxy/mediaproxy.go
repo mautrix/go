@@ -411,14 +411,7 @@ func (mp *MediaProxy) DownloadMediaFederation(w http.ResponseWriter, r *http.Req
 			return err
 		})
 		if err != nil {
-			logTempFileError(log, err)
-			if !responseStarted {
-				if mautrixRespError, ok := errors.AsType[mautrix.RespError](err); ok {
-					mautrixRespError.Write(w)
-				} else {
-					mautrix.MUnknown.WithMessage("Internal error proxying media").Write(w)
-				}
-			}
+			handleTempFileError(ctx, w, responseStarted, err)
 			return
 		}
 	} else if dataResp, ok := resp.(GetMediaResponseWriter); ok {
@@ -502,14 +495,7 @@ func (mp *MediaProxy) DownloadMedia(w http.ResponseWriter, r *http.Request) {
 			return err
 		})
 		if err != nil {
-			logTempFileError(log, err)
-			if !responseStarted {
-				if mautrixRespError, ok := errors.AsType[mautrix.RespError](err); ok {
-					mautrixRespError.Write(w)
-				} else {
-					mautrix.MUnknown.WithMessage("Internal error proxying media").Write(w)
-				}
-			}
+			handleTempFileError(ctx, w, responseStarted, err)
 		}
 	} else if writerResp, ok := resp.(GetMediaResponseWriter); ok {
 		if dataResp, ok := writerResp.(*GetMediaResponseData); ok {
@@ -529,12 +515,22 @@ func (mp *MediaProxy) DownloadMedia(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func logTempFileError(log *zerolog.Logger, err error) {
+func handleTempFileError(ctx context.Context, w http.ResponseWriter, responseStarted bool, err error) {
+	mautrixRespError, isRespError := errors.AsType[mautrix.RespError](err)
 	level := zerolog.ErrorLevel
-	if respErr, ok := errors.AsType[mautrix.RespError](err); ok && respErr.StatusCode >= 400 && respErr.StatusCode < 500 {
+	if ctx.Err() != nil || (isRespError && mautrixRespError.StatusCode >= 400 && mautrixRespError.StatusCode < 500) {
 		level = zerolog.DebugLevel
 	}
-	log.WithLevel(level).Err(err).Msg("Failed to do media proxy with temp file")
+	zerolog.Ctx(ctx).WithLevel(level).Err(err).Msg("Failed to do media proxy with temp file")
+	if !responseStarted {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			w.WriteHeader(499)
+		} else if isRespError {
+			mautrixRespError.Write(w)
+		} else {
+			mautrix.MUnknown.WithMessage("Internal error proxying media").Write(w)
+		}
+	}
 }
 
 func (mp *MediaProxy) doTempFileDownload(
