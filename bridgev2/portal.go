@@ -481,6 +481,9 @@ func (portal *Portal) handleSingleEventWithDelayLogging(idx int, rawEvt any) (ou
 			log.Debug().Err(res.Error).Msg("Not bubbling up Matrix error from event handler")
 			res = EventHandlingResultIgnored
 		}
+		if evt, ok := rawEvt.(*portalRemoteEvent); ok && evt.done != nil {
+			evt.done(res)
+		}
 		outerRes = res
 		handleDuration = time.Since(start)
 		close(doneCh)
@@ -602,10 +605,8 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 	log := zerolog.Ctx(ctx)
 	var res EventHandlingResult
 	defer func() {
-		var panicErr error
 		if v := recover(); v != nil {
 			err := exerrors.RecoverToError(v)
-			panicErr = err
 			stack := debug.Stack()
 			log.Err(err).
 				Bytes(zerolog.ErrorStackFieldName, stack).
@@ -623,13 +624,6 @@ func (portal *Portal) handleSingleEvent(ctx context.Context, rawEvt any, doneCal
 				"stack":        string(stack),
 				"handler_type": fmt.Sprintf("%T", rawEvt),
 			})
-		}
-		if evt, ok := rawEvt.(*portalRemoteEvent); ok && evt.done != nil {
-			if panicErr != nil {
-				evt.done(EventHandlingResultFailed.WithError(panicErr))
-			} else {
-				evt.done(res)
-			}
 		}
 		doneCallback(res)
 	}()
@@ -4719,10 +4713,14 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 			if child.backgroundCtx.Err() != nil {
 				return
 			}
-			if res.Success {
+			if res.Ignored {
+				if source.deleted.Load() {
+					childDropped = true
+				} else {
+					hasOtherChildren = true
+				}
+			} else if res.Success {
 				hasOtherChildren = true
-			} else if res.Ignored && source.deleted.Load() {
-				childDropped = true
 			} else if childErr == nil {
 				if res.Error != nil {
 					childErr = res.Error
